@@ -18,7 +18,7 @@ This guide walks you through installing QC Lab from source or from PyPI, using p
 
 Requirements
 ------------
-- Python 3.8 or newer.
+- Python 3.10 or newer.
 - pip (Python package installer).
 - git (optional, for cloning the repository directly).
 
