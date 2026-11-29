@@ -453,12 +453,13 @@ def physical_momentum_reversal_numerical(model, parameters, **kwargs):
     minimum of its magnitude, and refining the root by bisection. Unlike the default
     reversal of MSMASH, this does not assume that the classical Hamiltonian is a
     kinetic energy quadratic in the physical momenta plus a potential energy of the
-    physical positions only. If no such value is found, a warning is logged and the
-    classical coordinates are returned unchanged. They are also returned unchanged,
-    without a warning, if the reversal direction has no physical position component or
-    the classical energy decreases on neither side of zero, so that there is no
-    physical momentum to reverse. The Ingredient is called for a single trajectory;
-    shapes use C for the number of classical coordinates.
+    physical positions only. If no such value is found, or the refinement of the root
+    does not converge, a warning is logged and the classical coordinates are returned
+    unchanged. They are also returned unchanged, without a warning, if the reversal
+    direction has no physical position component or the classical energy does not
+    change to first order along it, in which case no reversal is attempted. The
+    Ingredient is called for a single trajectory; shapes use C for the number of
+    classical coordinates.
 
     .. rubric:: Keyword Args
 
@@ -510,17 +511,16 @@ def physical_momentum_reversal_numerical(model, parameters, **kwargs):
         )
         return np.real(energy[0]) - init_energy
 
-    energy_change_positive = calc_energy_change(gamma_initial)
-    energy_change_negative = calc_energy_change(-gamma_initial)
-    if energy_change_positive >= 0 and energy_change_negative >= 0:
-        # No physical momentum along the direction, so there is nothing to reverse.
-        return z.copy()
     # The energy change vanishes at zero, so its nonzero roots are the roots of the
     # energy change divided by gamma, whose value at zero is the slope there.
-    slope_zero = (energy_change_positive - energy_change_negative) / (
-        2.0 * gamma_initial
-    )
-    gamma, _ = functions.calc_nearest_root(
+    slope_zero = (
+        calc_energy_change(gamma_initial) - calc_energy_change(-gamma_initial)
+    ) / (2.0 * gamma_initial)
+    if slope_zero == 0:
+        # The classical energy does not change to first order along the reversal
+        # direction, so no reversal is attempted.
+        return z.copy()
+    gamma, converged = functions.calc_nearest_root(
         lambda gamma: calc_energy_change(gamma) / gamma,
         slope_zero,
         (1.0, -1.0),
@@ -528,10 +528,11 @@ def physical_momentum_reversal_numerical(model, parameters, **kwargs):
         max_doublings,
         thresh,
     )
-    if gamma is None:
+    if gamma is None or not converged:
         logger.warning(
             "No reversal of the physical momentum conserving the classical energy was "
-            "found; the classical coordinates are left unchanged."
+            "found to within the convergence threshold; the classical coordinates are "
+            "left unchanged."
         )
         return z.copy()
     return z - 1j * gamma * unit_dir

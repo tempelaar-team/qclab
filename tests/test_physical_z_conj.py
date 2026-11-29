@@ -638,6 +638,66 @@ def test_physical_momentum_reversal_numerical_reproduces_formula():
         assert np.allclose(z_numerical, z_formula, rtol=0.0, atol=1e-8)
 
 
+def test_physical_momentum_reversal_numerical_small_physical_momentum():
+    """
+    The numerical reversal of the physical momentum also reverses a physical momentum
+    along the reversal direction when the reversal requires a value of gamma smaller
+    than its first value, physical_momentum_reversal_numerical_gamma_initial.
+    """
+    model = SpinBoson({"A": 6})
+    model.constants.physical_momentum_reversal_numerical_threshold = 1e-12
+    rng = np.random.default_rng(23)
+    unit_dir = rng.normal(size=6)
+    unit_dir = unit_dir / np.linalg.norm(unit_dir)
+    # Small coordinates keep the energy changes at values of gamma below the first
+    # value resolvable.
+    z = 1e-4 * rng.normal(size=6) + 1j * 1e-7 * unit_dir
+    z_reversed = ingredients.physical_momentum_reversal_numerical(
+        model, {}, z=z, reversal_dir_z=unit_dir, physical_z_conj_matrix=np.eye(6)
+    )
+    # With the identity as the physical z-conjugation matrix, Im z is the physical
+    # momentum, which lies along the reversal direction and so is reversed in full.
+    assert np.allclose(z_reversed, np.conj(z), rtol=0.0, atol=1e-12)
+
+
+def test_physical_momentum_reversal_numerical_unconverged(caplog):
+    """
+    If the energy change of the numerical reversal of the physical momentum changes
+    sign without vanishing, so that its refinement does not converge, a warning is
+    logged and the classical coordinates are returned unchanged.
+    """
+    model = SpinBoson({"A": 6})
+    rng = np.random.default_rng(24)
+    unit_dir = rng.normal(size=6)
+    unit_dir = unit_dir / np.linalg.norm(unit_dir)
+    z = rng.normal(size=6) + 1j * 0.5 * unit_dir
+
+    def calc_energy_change_harmonic(gamma):
+        energies = ingredients.h_c_harmonic(
+            model, {}, z=np.array([z - 1j * gamma * unit_dir, z])
+        )
+        return np.real(energies[0] - energies[1])
+
+    # With the identity as the physical z-conjugation matrix, Im z is the physical
+    # momentum. A jump in the classical energy where its component along the reversal
+    # direction changes sign makes the energy change jump from negative to positive.
+    jump = 2.0 * np.abs(calc_energy_change_harmonic(0.5))
+
+    def h_c_jump(model, parameters, **kwargs):
+        momentum_along = np.imag(kwargs["z"]) @ unit_dir
+        return ingredients.h_c_harmonic(model, parameters, **kwargs) + jump * (
+            momentum_along < 0
+        )
+
+    model.ingredients = model.ingredients + [("h_c", h_c_jump)]
+    with caplog.at_level(logging.WARNING):
+        z_reversed = ingredients.physical_momentum_reversal_numerical(
+            model, {}, z=z, reversal_dir_z=unit_dir, physical_z_conj_matrix=np.eye(6)
+        )
+    assert np.array_equal(z_reversed, z)
+    assert any("No reversal" in record.getMessage() for record in caplog.records)
+
+
 def test_physical_momentum_reversal_numerical_quartic_kinetic_energy():
     """
     For a classical Hamiltonian with a term quartic in the physical momenta, the
