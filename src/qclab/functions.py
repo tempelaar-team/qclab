@@ -903,7 +903,15 @@ def calc_nearest_root(
       changes sign there, the root between zero and the minimum is refined by
       bisection. If the magnitude at the minimum is less than ``threshold``, the
       minimum is taken as the root. Otherwise, the side has no root.
-    * If the magnitude increases already at ``gamma_initial``, the side has no root.
+    * If the magnitude does not decrease already at the first point, the side has no
+      root.
+    * If this happens on both sides, the magnitude has a minimum between
+      ``-gamma_initial`` and ``gamma_initial``, located by a parabola through the
+      values at these points and at zero. If the parabola predicts a sign change or a
+      magnitude less than ``threshold`` at a nonzero minimum, the function is evaluated
+      there. At a sign change, the root between zero and the minimum is refined by
+      bisection; at a magnitude less than ``threshold``, the minimum is taken as the
+      root. Otherwise, there is no root.
 
     Of the roots found on the given sides, the one closest to zero is returned. The
     search does not use a fixed scale of ``gamma``, so roots close to zero and roots
@@ -944,12 +952,24 @@ def calc_nearest_root(
     if value_zero == 0:
         return 0.0, True
     roots = []
+    first_values_by_side = {}
     for side in sides:
-        gamma, converged = _calc_nearest_root_side(
+        gamma, converged, first_value = _calc_nearest_root_side(
             calc_value, value_zero, side, gamma_initial, max_doublings, threshold
         )
         if gamma is not None:
             roots.append((np.abs(gamma), gamma, converged))
+        elif first_value is not None:
+            first_values_by_side[side] = first_value
+    if not roots and set(first_values_by_side) == {1.0, -1.0}:
+        return _calc_root_via_parabola(
+            calc_value,
+            value_zero,
+            first_values_by_side[1.0],
+            first_values_by_side[-1.0],
+            gamma_initial,
+            threshold,
+        )
     if not roots:
         return None, False
     _, gamma, converged = min(roots, key=lambda root: root[0])
@@ -962,7 +982,9 @@ def _calc_nearest_root_side(
     """
     Finds the root of ``calc_value`` closest to zero on one side, for
     ``calc_nearest_root``. Works with the function times the sign of its value at zero,
-    which is positive until the first root.
+    which is positive until the first root. Returns the root, whether it converged, and
+    the value of the function at the first point, ``side * gamma_initial``, if its
+    magnitude does not decrease already there (otherwise ``None``).
     """
     sign_zero = np.sign(value_zero)
     # Points (gamma, sign_zero * value) along the side, starting at zero.
@@ -971,15 +993,51 @@ def _calc_nearest_root_side(
     for _ in range(max_doublings + 1):
         value = sign_zero * calc_value(gamma)
         if value <= 0:
-            return _bisect_root(calc_value, sign_zero, points[-1][0], gamma, threshold)
+            root, converged = _bisect_root(
+                calc_value, sign_zero, points[-1][0], gamma, threshold
+            )
+            return root, converged, None
         if value >= points[-1][1]:
             if len(points) == 1:
-                return None, False
-            return _calc_root_via_minimum(
+                return None, False, sign_zero * value
+            root, converged = _calc_root_via_minimum(
                 calc_value, sign_zero, points[-2], points[-1], (gamma, value), threshold
             )
+            return root, converged, None
         points.append((gamma, value))
         gamma = 2.0 * gamma
+    return None, False, None
+
+
+def _calc_root_via_parabola(
+    calc_value, value_zero, value_plus, value_minus, gamma_initial, threshold
+):
+    """
+    Finds the root of ``calc_value`` closest to zero when its magnitude does not
+    decrease at either ``gamma_initial`` or ``-gamma_initial``, where it has the values
+    ``value_plus`` and ``value_minus``, for ``calc_nearest_root``. A parabola through
+    these values and the value at zero predicts the minimum of the magnitude, at which
+    the function is evaluated if a root is predicted there. Without a positive
+    curvature of the parabola, or with its minimum at zero, there is no root.
+    """
+    sign_zero = np.sign(value_zero)
+    magnitude_zero = np.abs(value_zero)
+    magnitude_plus = sign_zero * value_plus
+    magnitude_minus = sign_zero * value_minus
+    curvature = magnitude_plus - 2.0 * magnitude_zero + magnitude_minus
+    if curvature <= 0:
+        return None, False
+    gamma_minimum = 0.5 * gamma_initial * (magnitude_minus - magnitude_plus) / curvature
+    magnitude_minimum = magnitude_zero - (magnitude_plus - magnitude_minus) ** 2 / (
+        8.0 * curvature
+    )
+    if magnitude_minimum >= threshold or gamma_minimum == 0:
+        return None, False
+    value_minimum = calc_value(gamma_minimum)
+    if sign_zero * value_minimum <= 0:
+        return _bisect_root(calc_value, sign_zero, 0.0, gamma_minimum, threshold)
+    if np.abs(value_minimum) < threshold:
+        return gamma_minimum, True
     return None, False
 
 

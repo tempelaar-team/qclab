@@ -540,8 +540,9 @@ def test_z_physical_momentum_reversal():
 def test_calc_nearest_root():
     """
     calc_nearest_root finds the root closest to zero on the given sides, including
-    roots close to zero, roots close to each other, roots on both sides, distant roots
-    and a root where the function touches zero, and returns None without a root.
+    roots close to zero, roots close to each other, roots on both sides, both roots
+    within gamma_initial of zero, distant roots and a root where the function touches
+    zero, and returns None without a root.
     """
 
     def find_root(calc_value, sides=(1.0, -1.0)):
@@ -565,6 +566,14 @@ def test_calc_nearest_root():
     assert_root(lambda gamma: (gamma - 0.01) * (gamma - 0.03), 0.01)
     assert_root(lambda gamma: (gamma + 0.288) * (gamma + 0.049), -0.049)
     assert_root(lambda gamma: (gamma - 1.0) * (gamma - 1.5), 1.0)
+    # Both roots within gamma_initial of zero, on either side, where the magnitude does
+    # not decrease at the first point on either side: found from a parabola through
+    # the values at -gamma_initial, zero and gamma_initial, which also predicts no root
+    # for a minimum magnitude above the threshold.
+    assert_root(lambda gamma: 1e14 * (gamma - 2e-7) * (gamma - 5e-7), 2e-7)
+    assert_root(lambda gamma: 1e14 * (gamma + 2e-7) * (gamma + 5e-7), -2e-7)
+    no_root = find_root(lambda gamma: 1e14 * ((gamma - 3.5e-7) ** 2 + 1e-14))
+    assert no_root == (None, False)
     # A distant root and a root where the function touches zero.
     assert_root(lambda gamma: gamma - 30.0, 30.0)
     gamma, converged = find_root(lambda gamma: (gamma - 0.7) ** 2)
