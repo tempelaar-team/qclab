@@ -1174,14 +1174,6 @@ def slice_parameters(parameters: dict, inds, batch_size: int):
     return sliced
 
 
-# Multi-state mapping approach to surface hopping (MSMASH).
-#
-# Portions of the MSMASH code below are derived from multimash
-# (https://github.com/jruneson/multimash, commit 4756b9e), Copyright (c) 2023
-# Johan Runeson, used under the MIT License; see
-# src/qclab/algorithms/licenses/multimash_LICENSE.
-
-
 def propagate_wf_db_adb(
     wf_db: np.ndarray, eigvals: np.ndarray, eigvecs: np.ndarray, dt: np.ndarray
 ):
@@ -1191,11 +1183,9 @@ def propagate_wf_db_adb(
     propagator exp(-i E dt), rotate it to the diabatic basis (transform_mat), and apply
     it (batch_matvec). dt is a per-trajectory vector; the step size is the caller's
     choice of dt, not a property of this unit. It is a method-specific per-trajectory-dt
-    helper, not a replacement for update_wf_db_propagator.
-
-    This function can be removed if the shared RK4 and wavefunction-propagation Tasks
-    (update_z_rk4_k123, update_z_rk4_k4, update_wf_db_propagator) gain support for a
-    per-trajectory time step, so that _rk4_step can be composed from shared Tasks.
+    helper, not a replacement for update_wf_db_propagator. It is used by
+    ``update_z_wf_db_sub_step_msmash``, for the sub-steps of the MSMASH hop loop, whose
+    length differs between trajectories.
     """
     batch_size, num_quantum_states = wf_db.shape
     prop_adb = np.zeros(
@@ -1216,6 +1206,98 @@ def calc_hop_dest_msmash(wf_adb, act_surf_ind):
     nonactive_populations = (np.abs(wf_adb) ** 2).copy()
     nonactive_populations[idx, act_surf_ind] = -np.inf
     return np.argmax(nonactive_populations, axis=1).astype(int)
+
+
+def calc_resc_dir_z_msmash(
+    sim,
+    wf_adb,
+    eigvals,
+    eigvecs,
+    act_surf_ind,
+    hop_dest,
+    dh_qc_dzc,
+    physical_z_conj_matrix,
+):
+    """
+    Calculate the direction of the rescaling and the frustrated-hop reversal of the
+    physical momentum in MSMASH for a single trajectory: Runeson's weighted sum of pair
+    derivative-coupling vectors (each from ``calc_resc_dir_z_fssh``),
+
+    .. math::
+        \\delta = \\mathcal{P}\\Big(
+              \\sum_\\alpha d_{a\\alpha}\\,c_\\alpha^{*} c_a
+              - \\sum_\\alpha d_{\\beta\\alpha}\\,c_\\alpha^{*} c_\\beta\\Big),
+
+    where :math:`d_{a\\alpha}` is the pair derivative-coupling vector and :math:`c` the
+    adiabatic amplitudes; :math:`a` is the active surface, :math:`\\beta` the hop
+    destination, :math:`\\alpha` runs over adiabatic states, and :math:`d` is the
+    derivative coupling with respect to :math:`z^{*}`, computed from
+    :math:`\\partial \\hat{H}_{\\mathrm{q\\text{-}c}}/\\partial z^{*}`.
+    :math:`\\mathcal{P}` takes the physical position component with the physical
+    z-conjugation matrix; in a physical basis, :math:`\\delta` is the real part of
+    Eq. (E2) of Runeson and Manolopoulos (2023), written in terms of derivative
+    couplings with respect to :math:`z^{*}`, and gives the same change of the physical
+    momentum.
+
+    It is the ``resc_dir_z`` of the accepted-hop energy-conservation solve and the
+    direction of the frustrated-hop reversal. Unlike FSSH, MSMASH does not use a
+    Model's ``rescaling_direction_fssh`` Ingredient.
+
+    Johan Runeson is acknowledged for helping correct this function.
+
+    Parameters
+    ----------
+    sim : Simulation
+        Simulation object.
+    wf_adb : ndarray of shape (N,), dtype=complex128
+        Adiabatic wavefunction.
+    eigvals : ndarray of shape (N,), dtype=float64
+        Eigenvalues.
+    eigvecs : ndarray of shape (N, N), dtype=complex128
+        Eigenvectors.
+    act_surf_ind : int
+        Active-surface index.
+    hop_dest : int
+        Index of the hop destination.
+    dh_qc_dzc : tuple
+        Gradient of the quantum–classical interaction Hamiltonian in sparse format.
+    physical_z_conj_matrix : ndarray of shape (C, C), dtype=complex128
+        Physical z-conjugation matrix.
+
+    Returns
+    -------
+    resc_dir_z : ndarray of shape (C,), dtype=complex128
+        Direction of the rescaling and the reversal.
+
+    Notes
+    -----
+    * C = number of classical coordinates
+    * N = number of quantum states
+    """
+    num_quantum_states = sim.model.constants.num_quantum_states
+    resc_dir_z = np.zeros(sim.model.constants.num_classical_coordinates, dtype=complex)
+    for state_ind in range(num_quantum_states):
+        if state_ind != act_surf_ind:
+            resc_dir_pair = calc_resc_dir_z_fssh(
+                sim,
+                eigvals[act_surf_ind] - eigvals[state_ind],
+                eigvecs[:, state_ind],
+                eigvecs[:, act_surf_ind],
+                dh_qc_dzc,
+            )
+            resc_dir_z += (
+                resc_dir_pair * np.conj(wf_adb[state_ind]) * wf_adb[act_surf_ind]
+            )
+        if state_ind != hop_dest:
+            resc_dir_pair = calc_resc_dir_z_fssh(
+                sim,
+                eigvals[hop_dest] - eigvals[state_ind],
+                eigvecs[:, state_ind],
+                eigvecs[:, hop_dest],
+                dh_qc_dzc,
+            )
+            resc_dir_z -= resc_dir_pair * np.conj(wf_adb[state_ind]) * wf_adb[hop_dest]
+    return calc_z_physical_position_component(resc_dir_z, physical_z_conj_matrix)
 
 
 def sample_wf_db_focused_msmash(num_states, wf_db, seeds):

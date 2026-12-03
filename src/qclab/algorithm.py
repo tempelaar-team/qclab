@@ -35,33 +35,58 @@ class Algorithm:
 
     def execute_recipe(self, sim, state, parameters, recipe):
         """
-        Carry out the given recipe for the simulation by running
-        each task in the recipe.
+        Execute each Task in the given Recipe, in order.
 
         .. rubric:: Args
 
-
-
-
-
-
-
         sim: Simulation
-            The Simulation object containing settings and parameters.
+            The Simulation object.
         state: dict
-            The dictionary containing the current simulation state.
+            The State object.
         parameters: dict
-            The dictionary containing the current simulation parameters.
+            The Parameters object.
         recipe: list
-            The list of functions to execute in order.
+            The Recipe, a list of Tasks.
 
         .. rubric:: Returns
 
         state: dict
-            The updated simulation state after executing the recipe.
+            The State object after executing the Recipe.
         parameters: dict
-            The updated simulation parameters after executing the recipe.
+            The Parameters object after executing the Recipe.
         """
         for func in recipe:
             state, parameters = func(sim, state, parameters)
         return state, parameters
+
+    def execute_recipe_sub_batch(self, sim, state, parameters, recipe, batch_size):
+        """
+        Execute each Task in the given Recipe, in order, for a sub-batch.
+
+        The Tasks are executed with a copy of the Simulation object for the sub-batch
+        (see ``Simulation.copy_sub_batch``), on a State object and a Parameters object
+        holding only the sub-batch.
+
+        .. rubric:: Args
+
+        sim: Simulation
+            The Simulation object.
+        state: dict
+            The State object of the sub-batch.
+        parameters: dict
+            The Parameters object of the sub-batch.
+        recipe: list
+            The Recipe, a list of Tasks.
+        batch_size: int
+            Number of trajectories in the sub-batch.
+
+        .. rubric:: Returns
+
+        state: dict
+            The State object of the sub-batch after executing the Recipe.
+        parameters: dict
+            The Parameters object of the sub-batch after executing the Recipe.
+        """
+        return self.execute_recipe(
+            sim.copy_sub_batch(batch_size), state, parameters, recipe
+        )

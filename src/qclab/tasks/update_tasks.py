@@ -2760,361 +2760,326 @@ def update_ab_initio_property(
     return state, parameters
 
 
-# Multi-state mapping approach to surface hopping (MSMASH).
-#
-# Portions of the MSMASH code below are derived from multimash
-# (https://github.com/jruneson/multimash, commit 4756b9e), Copyright (c) 2023
-# Johan Runeson, used under the MIT License; see
-# src/qclab/algorithms/licenses/multimash_LICENSE.
-
-
-def _shadow_sim(sim: Simulation, n_traj: int):
-    """
-    Return a shallow copy of ``sim`` whose batch_size is ``n_traj``, so shared batched
-    Tasks can be executed over a subset (e.g., the crossing trajectories) inside the hop
-    loop without disturbing the outer simulation.
-    """
-    scoped = copy.copy(sim)
-    scoped.settings = copy.copy(sim.settings)
-    scoped.settings.batch_size = n_traj
-    return scoped
-
-
-def _calc_resc_dir_z_msmash(
+def update_z_wf_db_sub_step_msmash(
     sim: Simulation,
-    wf_adb: np.ndarray,
-    eigvals: np.ndarray,
-    eigvecs: np.ndarray,
-    act_surf_ind: int,
-    hop_dest: int,
-    dh_qc_dzc,
-    physical_z_conj_matrix: np.ndarray,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    wf_db_name: str = "wf_db",
+    eigvals_name: str = "eigvals",
+    eigvecs_name: str = "eigvecs",
+    quantum_classical_force_name: str = "quantum_classical_force",
+    act_surf_ind_name: str = "act_surf_ind",
+    dt_sub_step_name: str = "dt_sub_step",
 ):
     """
-    Direction of the rescaling and the frustrated-hop reversal of the physical
-    momentum: Runeson's weighted sum of pair derivative-coupling vectors (each from the
-    shared ``calc_resc_dir_z_fssh``),
+    Updates the classical coordinates and the diabatic wavefunction over sub-steps.
 
-    .. math::
-        \\delta = \\mathcal{P}\\Big(
-              \\sum_\\alpha d_{a\\alpha}\\,c_\\alpha^{*} c_a
-              - \\sum_\\alpha d_{\\beta\\alpha}\\,c_\\alpha^{*} c_\\beta\\Big),
+    Each trajectory is advanced by its own sub-step of the update time step, for the hop
+    loop of MSMASH. The classical coordinates are integrated by RK4 on the active
+    surface, with the force re-evaluated at each stage, and the diabatic wavefunction is
+    advanced by the exact propagator in the adiabatic basis at the start of the
+    sub-step. The eigenvalues, the eigenvectors (gauge-fixed against those at the start)
+    and the quantum–classical force on the active surface are then recomputed at the new
+    classical coordinates.
 
-    where :math:`d_{a\\alpha}` is the pair derivative-coupling vector and :math:`c` the
-    adiabatic amplitudes; :math:`a` is the active surface, :math:`\\beta` the hop
-    destination, :math:`\\alpha` runs over adiabatic states, and :math:`d` is the
-    z* (zc) form. :math:`\\mathcal{P}` takes the physical position component with the
-    physical z-conjugation matrix; in a physical basis, :math:`\\delta` is the real
-    part of Eq. (E2) of Runeson and Manolopoulos (2023) written in terms of z*
-    derivative couplings, and gives the same change of the physical momentum.
+    This Task repeats the RK4 arithmetic of ``update_z_rk4_k123`` and
+    ``update_z_rk4_k4``, because those advance all trajectories by the update time step,
+    whereas locating the crossing times needs a different sub-step for each trajectory.
+    It is executed on the sub-batch of crossing trajectories through
+    ``Algorithm.execute_recipe_sub_batch``.
 
-    It is the ``resc_dir_z`` of the accepted-hop energy-conservation solve and the
-    direction of the frustrated-hop reversal. Unlike FSSH, MSMASH does not use a
-    Model's ``rescaling_direction_fssh`` Ingredient.
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    wf_db_name:
+        Name of the diabatic wavefunction in the State object.
+    eigvals_name:
+        Name of the eigenvalues in the State object.
+    eigvecs_name:
+        Name of the eigenvectors in the State object.
+    quantum_classical_force_name:
+        Name of the quantum–classical force on the active surface in the State object.
+    act_surf_ind_name:
+        Name of the active-surface index in the State object.
+    dt_sub_step_name:
+        Name of the length of the sub-step of each trajectory in the State object.
 
-    Johan Runeson is acknowledged for helping correct this function.
+    Constants and Settings
+    ----------------------
+    sim.algorithm.settings.gauge_fixing: str, default: None
+        Eigenvector gauge-fixing mode; without it, the eigenvectors are not gauge-fixed.
+    sim.algorithm.settings.use_gauge_field_force: Bool, default: False
+        Whether ``update_quantum_classical_force`` adds the gauge-field term.
+
+    Ingredients
+    -----------
+    h_q: required
+        Quantum Hamiltonian, via ``update_h_q_tot``.
+    h_qc: required
+        Quantum–classical interaction Hamiltonian, via ``update_h_q_tot``.
+    dh_c_dzc: optional, default: finite-difference estimate
+        Gradient of the classical Hamiltonian, for the classical force.
+    dh_qc_dzc: optional, default: finite-difference estimate
+        Gradient of the quantum–classical interaction Hamiltonian, for the
+        quantum–classical force.
+    gauge_field_force: optional, used only when use_gauge_field_force is True
+        Gauge-field contribution to the quantum–classical force, via
+        ``update_quantum_classical_force``.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Classical coordinates at the start of the sub-step.
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Diabatic wavefunction at the start of the sub-step.
+    state[eigvals_name]: ndarray of shape (B, N), dtype=float64
+        Eigenvalues at the start of the sub-step.
+    state[eigvecs_name]: ndarray of shape (B, N, N), dtype=complex128
+        Eigenvectors at the start of the sub-step.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force on the active surface at the start of the sub-step.
+    state[act_surf_ind_name]: ndarray of shape (B,), dtype=int
+        Active-surface index, fixed during the sub-step.
+    state[dt_sub_step_name]: ndarray of shape (B,), dtype=float64
+        Length of the sub-step of each trajectory.
+
+    Writes
+    ------
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Classical coordinates at the end of the sub-step.
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Diabatic wavefunction at the end of the sub-step.
+    state[eigvals_name]: ndarray of shape (B, N), dtype=float64
+        Eigenvalues at the end of the sub-step.
+    state[eigvecs_name]: ndarray of shape (B, N, N), dtype=complex128
+        Eigenvectors at the end of the sub-step.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force on the active surface at the end of the sub-step.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size, the number of trajectories in the sub-batch
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
     """
-    num_quantum_states = sim.model.constants.num_quantum_states
-    resc_dir_z = np.zeros(sim.model.constants.num_classical_coordinates, dtype=complex)
-    for state_ind in range(num_quantum_states):
-        if state_ind != act_surf_ind:
-            resc_dir_pair = functions.calc_resc_dir_z_fssh(
-                sim,
-                eigvals[act_surf_ind] - eigvals[state_ind],
-                eigvecs[:, state_ind],
-                eigvecs[:, act_surf_ind],
-                dh_qc_dzc,
-            )
-            resc_dir_z += (
-                resc_dir_pair * np.conj(wf_adb[state_ind]) * wf_adb[act_surf_ind]
-            )
-        if state_ind != hop_dest:
-            resc_dir_pair = functions.calc_resc_dir_z_fssh(
-                sim,
-                eigvals[hop_dest] - eigvals[state_ind],
-                eigvecs[:, state_ind],
-                eigvecs[:, hop_dest],
-                dh_qc_dzc,
-            )
-            resc_dir_z -= resc_dir_pair * np.conj(wf_adb[state_ind]) * wf_adb[hop_dest]
-    return functions.calc_z_physical_position_component(
-        resc_dir_z, physical_z_conj_matrix
+    z = state[z_name]
+    eigvecs = state[eigvecs_name]
+    act_surf_ind = state[act_surf_ind_name]
+    dt_sub_step = state[dt_sub_step_name]
+    dt_sub_step_col = dt_sub_step[:, None]
+
+    def calc_classical_force(z_eval):
+        force_state, _ = update_classical_force(sim, {"z": z_eval}, parameters)
+        return force_state["classical_force"]
+
+    def calc_quantum_classical_force(z_eval, eigvecs_eval):
+        force_state = {
+            "z": z_eval,
+            "eigvecs": eigvecs_eval,
+            "act_surf_ind": act_surf_ind,
+        }
+        force_state, _ = update_act_surf_wf(sim, force_state, parameters)
+        force_state, _ = partial(
+            update_quantum_classical_force, wf_db_name="act_surf_wf"
+        )(sim, force_state, parameters)
+        return force_state["quantum_classical_force"]
+
+    def calc_total_force(z_eval):
+        return calc_classical_force(z_eval) + calc_quantum_classical_force(
+            z_eval, eigvecs
+        )
+
+    k1 = -1j * (calc_classical_force(z) + state[quantum_classical_force_name])
+    k2 = -1j * calc_total_force(z + k1 * dt_sub_step_col / 2.0)
+    k3 = -1j * calc_total_force(z + k2 * dt_sub_step_col / 2.0)
+    k4 = -1j * calc_total_force(z + k3 * dt_sub_step_col)
+    z_new = z + (dt_sub_step_col / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+    # Exact propagator over the sub-step in the adiabatic basis at its start.
+    wf_db_new = functions.propagate_wf_db_adb(
+        state[wf_db_name], state[eigvals_name], eigvecs, dt_sub_step
     )
-
-
-def _diagonalize_h_q_tot(sim: Simulation, z: np.ndarray, parameters: dict):
-    """
-    Adiabatic energies/vectors at z, via the shared update_h_q_tot + diagonalize_matrix
-    executed on a mini-state via a _shadow_sim sim scoped to the data size (a read-only
-    copy with batch_size = len(z)), so it works on any sub-batch without touching the
-    real sim.settings.
-    """
-    sim = _shadow_sim(sim, len(z))
-    sub_state = {"z": z}
-    sub_state, _ = update_h_q_tot(sim, sub_state, parameters)
-    sub_state, _ = partial(
+    # Recompute the adiabatic quantities at the new classical coordinates.
+    diagonalization_state, _ = update_h_q_tot(sim, {"z": z_new}, parameters)
+    diagonalization_state, _ = partial(
         diagonalize_matrix,
         matrix_name="h_q_tot",
         eigvals_name="eigvals",
         eigvecs_name="eigvecs",
-    )(sim, sub_state, parameters)
-    return sub_state["eigvals"], sub_state["eigvecs"]
-
-
-def _calc_quantum_classical_force_act_surf(
-    sim: Simulation,
-    z: np.ndarray,
-    eigvecs: np.ndarray,
-    act_surf_ind: np.ndarray,
-    parameters: dict,
-):
-    """
-    Active-surface force at z: the quantum–classical gradient projected on the active
-    adiabatic surface, via the shared update_act_surf_wf +
-    update_quantum_classical_force executed on a mini-state (a _shadow_sim sim scoped to
-    len(z), so it works on any sub-batch). The gradient comes through update_dh_qc_dzc,
-    which falls back to finite differences when the analytic dh_qc_dzc is absent.
-    Returns the complex (zc) force.
-
-    This function can be removed if the shared RK4 and wavefunction-propagation Tasks
-    (update_z_rk4_k123, update_z_rk4_k4, update_wf_db_propagator) gain support for a
-    per-trajectory time step, so that _rk4_step can be composed from shared Tasks.
-    """
-    sim = _shadow_sim(sim, len(z))
-    sub_state = {"z": z, "eigvecs": eigvecs, "act_surf_ind": act_surf_ind}
-    sub_state, _ = update_act_surf_wf(sim, sub_state, parameters)
-    sub_state, _ = partial(
-        update_quantum_classical_force, wf_db_name="act_surf_wf"
-    )(sim, sub_state, parameters)
-    return sub_state["quantum_classical_force"]
-
-
-def _gauge_fix_eigvecs(
-    sim: Simulation, eigvals, eigvecs, eigvecs_previous, z, gauge_fixing, parameters
-):
-    """
-    Gauge-fix eigvecs relative to eigvecs_previous, via the shared update_eigvecs_gauge
-    executed on a mini-state (a _shadow_sim sim scoped to len(z)). A no-op when
-    gauge_fixing is None; otherwise it keeps eigenvector signs (and, in the phase modes,
-    phases) continuous with the previous step, which off the real axis makes the
-    derivative couplings real so the nonadiabatic rescaling direction is well defined.
-    """
-    if gauge_fixing is None:
-        return eigvecs
-    sim = _shadow_sim(sim, len(z))
-    sub_state = {
-        "z": z,
-        "eigvals": eigvals,
-        "eigvecs": eigvecs,
-        "eigvecs_previous": eigvecs_previous,
-    }
-    sub_state, _ = partial(
-        update_eigvecs_gauge,
-        gauge_fixing=gauge_fixing,
-        output_eigvecs_name="eigvecs",
-    )(sim, sub_state, parameters)
-    return sub_state["eigvecs"]
-
-
-def _calc_classical_force_sub_batch(sim: Simulation, z: np.ndarray, parameters: dict):
-    """
-    Classical force dh_c/dzc at z, via the shared update_classical_force executed on a
-    mini-state (a _shadow_sim sim scoped to len(z)). The classical gradient falls back
-    to finite differences when the analytic dh_c_dzc Ingredient is absent, so the Model
-    stays usable from its Hamiltonians alone (as _calc_quantum_classical_force_act_surf
-    does). Returns the complex (zc) force.
-
-    This function can be removed if the shared RK4 and wavefunction-propagation Tasks
-    (update_z_rk4_k123, update_z_rk4_k4, update_wf_db_propagator) gain support for a
-    per-trajectory time step, so that _rk4_step can be composed from shared Tasks.
-    """
-    sim = _shadow_sim(sim, len(z))
-    sub_state = {"z": z}
-    sub_state, _ = update_classical_force(sim, sub_state, parameters)
-    return sub_state["classical_force"]
-
-
-def _rk4_step(
-    sim: Simulation,
-    z: np.ndarray,
-    wf_db: np.ndarray,
-    eigvals: np.ndarray,
-    eigvecs: np.ndarray,
-    quantum_classical_force: np.ndarray,
-    act_surf_ind: np.ndarray,
-    dt: np.ndarray,
-    parameters: dict,
-):
-    """
-    One RK4 step of the classical coordinate z and the electronic wavefunction over a
-    per-trajectory dt, at the array level. The classical coordinate follows dz/dt = -i
-    (dh_c/dzc + dh_qc/dzc) integrated by RK4, with the force re-evaluated on the (fixed)
-    active surface at each stage; the electronic wf_db is advanced by the exact
-    propagator over dt. Returns (z, wf_db, eigvals, eigvecs, quantum_classical_force).
-    Used where a Recipe of Tasks cannot take per-trajectory sub-steps (the hop-loop
-    bisection). It is a method-specific per-trajectory-dt generalization of the native
-    update_z_rk4_* stage arithmetic, not a replacement for those shared units.
-    """
-    dt_col = dt[:, None]
-
-    def total_force_act_surf(z_eval):
-        return _calc_classical_force_sub_batch(
-            sim, z_eval, parameters
-        ) + _calc_quantum_classical_force_act_surf(
-            sim, z_eval, eigvecs, act_surf_ind, parameters
-        )
-
-    k1 = -1j * (
-        _calc_classical_force_sub_batch(sim, z, parameters) + quantum_classical_force
+    )(sim, diagonalization_state, parameters)
+    eigvals_new = diagonalization_state["eigvals"]
+    eigvecs_new = diagonalization_state["eigvecs"]
+    gauge_fixing = sim.algorithm.settings.get("gauge_fixing", None)
+    if gauge_fixing is not None:
+        gauge_state = {
+            "z": z_new,
+            "eigvals": eigvals_new,
+            "eigvecs": eigvecs_new,
+            "eigvecs_previous": eigvecs,
+        }
+        gauge_state, _ = partial(
+            update_eigvecs_gauge,
+            gauge_fixing=gauge_fixing,
+            output_eigvecs_name="eigvecs",
+        )(sim, gauge_state, parameters)
+        eigvecs_new = gauge_state["eigvecs"]
+    state[quantum_classical_force_name] = calc_quantum_classical_force(
+        z_new, eigvecs_new
     )
-    k2 = -1j * total_force_act_surf(z + k1 * dt_col / 2.0)
-    k3 = -1j * total_force_act_surf(z + k2 * dt_col / 2.0)
-    k4 = -1j * total_force_act_surf(z + k3 * dt_col)
-    z_new = z + (dt_col / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
-    # Electronic exact propagator over dt in the start-of-step adiabatic basis (FSSH
-    # scheme).
-    wf_db_new = functions.propagate_wf_db_adb(wf_db, eigvals, eigvecs, dt)
-    # Re-diagonalize and gauge-fix at the new z, then rebuild the active-surface
-    # wavefunction.
-    eigvals_new, eigvecs_new = _diagonalize_h_q_tot(sim, z_new, parameters)
-    gauge_fixing = getattr(sim.algorithm.settings, "gauge_fixing", None)
-    eigvecs_new = _gauge_fix_eigvecs(
-        sim, eigvals_new, eigvecs_new, eigvecs, z_new, gauge_fixing, parameters
-    )
-    quantum_classical_force = _calc_quantum_classical_force_act_surf(
-        sim, z_new, eigvecs_new, act_surf_ind, parameters
-    )
-    return z_new, wf_db_new, eigvals_new, eigvecs_new, quantum_classical_force
+    state[z_name] = z_new
+    state[wf_db_name] = wf_db_new
+    state[eigvals_name] = eigvals_new
+    state[eigvecs_name] = eigvecs_new
+    return state, parameters
 
 
-def _resolve_crossing(
+def update_z_hop_msmash(
     sim: Simulation,
-    z: np.ndarray,
-    wf_adb: np.ndarray,
-    act_surf_ind: int,
-    hop_dest: int,
-    eigvals: np.ndarray,
-    eigvecs: np.ndarray,
+    state: dict,
     parameters: dict,
-    physical_z_conj_matrix: np.ndarray,
+    z_traj_name: str = "z_traj",
+    wf_adb_traj_name: str = "wf_adb_traj",
+    act_surf_ind_traj_name: str = "act_surf_ind_traj",
+    hop_dest_traj_name: str = "hop_dest_traj",
+    eigvals_traj_name: str = "eigvals_traj",
+    eigvecs_traj_name: str = "eigvecs_traj",
+    physical_z_conj_matrix_name: str = "physical_z_conj_matrix",
+    hop_successful_traj_name: str = "hop_successful_traj",
 ):
     """
-    Accept/frustrate the rescaling of the physical momentum on a hop (MASH hop
-    policy), single trajectory.
-    Returns (z_new, accepted).
+    Updates the classical coordinates of a single trajectory on a hop in MSMASH.
 
-    Accepted-hop rescale: the energy-conservation solve goes through the shared FSSH hop
-    path (the Model's ``hop`` Ingredient if it supplies one, e.g., ``hop_harmonic``,
-    closed form; otherwise the shared numerical solve, ``numerical_fssh_hop``), applied
-    as a shift along the z-space direction. A frustrated hop triggers the directional
-    reversal of the physical momentum, gated by the ``reverse_frustrated_hops``
-    setting. Both use the physical z-conjugation matrix.
+    If the classical energy allows it, the physical momentum is rescaled so that the
+    energy is conserved and the hop is successful; otherwise the hop is frustrated, and
+    the physical momentum is reversed. The rescaling and the reversal act along the
+    direction given by ``functions.calc_resc_dir_z_msmash``. The rescaling uses the FSSH
+    Task ``update_z_shift_fssh`` (the Model's ``hop`` Ingredient if it supplies one,
+    otherwise ``functions.numerical_fssh_hop``). The reversal is gated by the
+    ``reverse_frustrated_hops`` setting and conserves the classical energy, by default
+    under the assumption given in the Notes.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_traj_name:
+        Name of the classical coordinates of the trajectory in the State object.
+    wf_adb_traj_name:
+        Name of the adiabatic wavefunction of the trajectory in the State object.
+    act_surf_ind_traj_name:
+        Name of the active-surface index of the trajectory in the State object.
+    hop_dest_traj_name:
+        Name of the index of the hop destination of the trajectory in the State object.
+    eigvals_traj_name:
+        Name of the eigenvalues of the trajectory in the State object.
+    eigvecs_traj_name:
+        Name of the eigenvectors of the trajectory in the State object.
+    physical_z_conj_matrix_name:
+        Name of the physical z-conjugation matrix in the State object.
+    hop_successful_traj_name:
+        Name under which to store whether the hop was successful in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.algorithm.settings.reverse_frustrated_hops: Bool, default: True
+        Whether to reverse the physical momentum on a frustrated hop.
+
+    Ingredients
+    -----------
+    h_c: required
+        Classical Hamiltonian, for ``functions.numerical_fssh_hop`` and the default
+        reversal of the physical momentum.
+    dh_qc_dzc: optional, default: finite-difference estimate
+        Gradient of the quantum–classical interaction Hamiltonian, for the direction
+        of the rescaling and the reversal, via ``update_dh_qc_dzc``.
+    hop: optional, default: ``functions.numerical_fssh_hop``
+        Model hop Ingredient for the energy-conservation solve.
+    physical_momentum_reversal: optional
+        Model Ingredient for the frustrated-hop reversal of the physical momentum, for
+        example ``physical_momentum_reversal_numerical``; by default,
+        ``functions.calc_z_physical_momentum_reversal`` is used.
+
+    Reads
+    -----
+    state[z_traj_name]: ndarray of shape (C,), dtype=complex128
+        Classical coordinates of the trajectory before the hop.
+    state[wf_adb_traj_name]: ndarray of shape (N,), dtype=complex128
+        Adiabatic wavefunction of the trajectory.
+    state[act_surf_ind_traj_name]: int
+        Active-surface index of the trajectory.
+    state[hop_dest_traj_name]: int
+        Index of the hop destination of the trajectory.
+    state[eigvals_traj_name]: ndarray of shape (N,), dtype=float64
+        Eigenvalues of the trajectory.
+    state[eigvecs_traj_name]: ndarray of shape (N, N), dtype=complex128
+        Eigenvectors of the trajectory.
+    state[physical_z_conj_matrix_name]: ndarray of shape (C, C), dtype=complex128
+        Physical z-conjugation matrix.
+
+    Writes
+    ------
+    state[z_traj_name]: ndarray of shape (C,), dtype=complex128
+        Classical coordinates of the trajectory after the rescaling or reversal.
+    state[hop_successful_traj_name]: bool
+        Whether the hop was successful.
+
+    Notes
+    -----
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * Without the ``physical_momentum_reversal`` Ingredient, the frustrated-hop
+      reversal of the physical momentum assumes that the classical Hamiltonian is the
+      sum of a kinetic energy that is quadratic in the physical momenta and a potential
+      energy that depends on the physical positions only.
     """
-    reverse_frustrated = sim.algorithm.settings.get("reverse_frustrated_hops", True)
-    eigval_diff = eigvals[hop_dest] - eigvals[act_surf_ind]
+    z = state[z_traj_name]
+    eigvals = state[eigvals_traj_name]
+    act_surf_ind = state[act_surf_ind_traj_name]
+    hop_dest = state[hop_dest_traj_name]
+    physical_z_conj_matrix = state[physical_z_conj_matrix_name]
+    reverse_frustrated_hops = sim.algorithm.settings.get(
+        "reverse_frustrated_hops", True
+    )
     dh_state, _ = update_dh_qc_dzc(sim, {"z": z[None]}, parameters)
-    resc_dir_z = _calc_resc_dir_z_msmash(
+    resc_dir_z = functions.calc_resc_dir_z_msmash(
         sim,
-        wf_adb,
+        state[wf_adb_traj_name],
         eigvals,
-        eigvecs,
+        state[eigvecs_traj_name],
         act_surf_ind,
         hop_dest,
         dh_state["dh_qc_dzc"],
         physical_z_conj_matrix,
     )
-    # Accepted-hop energy-conserving rescale via the shared FSSH hop path (the Model's
-    # `hop` Ingredient if it supplies one, else the shared numerical solve,
-    # numerical_fssh_hop), executed on a one-trajectory mini-state.
     hop_state = {
         "z_traj": z,
         "resc_dir_z_traj": resc_dir_z,
-        "eigval_diff_traj": eigval_diff,
+        "eigval_diff_traj": eigvals[hop_dest] - eigvals[act_surf_ind],
     }
     hop_state, _ = update_z_shift_fssh(sim, hop_state, parameters)
-    z_shift = hop_state["z_shift_traj"]
-    accepted = hop_state["hop_successful_traj"]
-    if accepted:
-        return z + z_shift, True
-
-    # Frustrated hop: directional reversal of the physical momentum along the same
-    # direction, conserving the classical energy.
-    if not reverse_frustrated:
-        return z, False
-    physical_momentum_reversal, has_physical_momentum_reversal = sim.model.get(
-        "physical_momentum_reversal"
-    )
-    if has_physical_momentum_reversal:
-        z_reversed = physical_momentum_reversal(
-            sim.model,
-            parameters,
-            z=z,
-            reversal_dir_z=resc_dir_z,
-            physical_z_conj_matrix=physical_z_conj_matrix,
-        )
+    hop_successful = hop_state["hop_successful_traj"]
+    if hop_successful:
+        z_new = z + hop_state["z_shift_traj"]
+    elif not reverse_frustrated_hops:
+        z_new = z
     else:
-        z_reversed = functions.calc_z_physical_momentum_reversal(
-            sim.model, parameters, z, resc_dir_z, physical_z_conj_matrix
+        physical_momentum_reversal, has_physical_momentum_reversal = sim.model.get(
+            "physical_momentum_reversal"
         )
-    return z_reversed, False
-
-
-def _bisect_crossing_time(
-    sim,
-    z_start,
-    wf_db_start,
-    eigvals_start,
-    eigvecs_start,
-    quantum_classical_force_start,
-    act_surf_ind,
-    dt,
-    crossing,
-    idx,
-    parameters,
-):
-    """
-    Bisection driver: bracket and halve the sub-step time to locate the crossing: the
-    instant a crossing trajectory's active-surface population is overtaken. Returns the
-    final bracket (t_lower, t_upper) and the sub-step state at the last midpoint (z,
-    wf_db, eigvals, eigvecs, adiabatic coefficients), from which the caller selects the
-    accepted crossing time.
-    """
-    t_lower = np.zeros(len(act_surf_ind))
-    t_upper = dt.copy()
-    z_bisect = wf_db_bisect = eigvals_bisect = eigvecs_bisect = wf_adb_bisect = None
-    # 10 bisection iterations to bracket the crossing time; matches the multimash
-    # reference implementation.
-    for _ in range(10):
-        t_mid = 0.5 * (t_lower + t_upper)
-        z_bisect, wf_db_bisect, eigvals_bisect, eigvecs_bisect, _ = _rk4_step(
-            sim,
-            z_start,
-            wf_db_start,
-            eigvals_start,
-            eigvecs_start,
-            quantum_classical_force_start,
-            act_surf_ind,
-            t_mid,
-            parameters,
-        )
-        wf_adb_bisect = functions.transform_vec(wf_db_bisect, eigvecs_bisect)
-        populations = np.abs(wf_adb_bisect) ** 2
-        nonactive_populations = populations.copy()
-        nonactive_populations[idx, act_surf_ind] = -np.inf
-        population_gap = populations[idx, act_surf_ind] - np.max(
-            nonactive_populations, axis=1
-        )
-        t_lower = np.where(crossing & (population_gap > 0), t_mid, t_lower)
-        t_upper = np.where(crossing & ~(population_gap > 0), t_mid, t_upper)
-    return (
-        t_lower,
-        t_upper,
-        z_bisect,
-        wf_db_bisect,
-        eigvals_bisect,
-        eigvecs_bisect,
-        wf_adb_bisect,
-    )
+        if has_physical_momentum_reversal:
+            z_new = physical_momentum_reversal(
+                sim.model,
+                parameters,
+                z=z,
+                reversal_dir_z=resc_dir_z,
+                physical_z_conj_matrix=physical_z_conj_matrix,
+            )
+        else:
+            z_new = functions.calc_z_physical_momentum_reversal(
+                sim.model, parameters, z, resc_dir_z, physical_z_conj_matrix
+            )
+    state[z_traj_name] = z_new
+    state[hop_successful_traj_name] = hop_successful
+    return state, parameters
 
 
 def update_act_surf_hop_msmash(
@@ -3135,11 +3100,14 @@ def update_act_surf_hop_msmash(
     physical_z_conj_matrix_name: str = "physical_z_conj_matrix",
 ):
     """
-    Resolve accepted/frustrated hops for the crossing trajectories and write the
-    post-hop state back. Extracts the trajectories whose argmax surface changed, evolves
-    them together (lockstep max_hops / bisection with a done-mask; _resolve_crossing
-    stays per-trajectory), and writes them back. Processing only the crossers rather
-    than the full batch keeps the cost proportional to the number of hops.
+    Updates the active surface of the trajectories whose largest population changed.
+
+    These crossing trajectories are evolved together as a sub-batch from the start of
+    the update time step. For each crossing, the crossing time is located by bisection,
+    with the sub-steps advanced by ``update_z_wf_db_sub_step_msmash``, and the hop is
+    resolved by ``update_z_hop_msmash``; up to 10 crossings are resolved per update time
+    step. Processing only the crossing trajectories, rather than the full batch, keeps
+    the cost proportional to the number of hops.
 
     Optional Keyword Arguments
     --------------------------
@@ -3170,30 +3138,25 @@ def update_act_surf_hop_msmash(
 
     Constants and Settings
     ----------------------
-    sim.settings.dt_update:
-        Update time step, used for the bisection sub-stepping.
-    sim.algorithm.settings.gauge_fixing:
+    sim.settings.dt_update: float
+        Update time step, divided into sub-steps to locate the crossing times.
+    sim.algorithm.settings.gauge_fixing: str, default: None
         Eigenvector gauge-fixing mode.
-    sim.algorithm.settings.reverse_frustrated_hops:
+    sim.algorithm.settings.reverse_frustrated_hops: Bool, default: True
         Whether to reverse the physical momentum on a frustrated hop. The reversal
         conserves the classical energy, by default under the assumption given in the
         Notes.
-    sim.model.constants.num_quantum_states:
-        Number of quantum states N.
-    sim.model.constants.num_classical_coordinates:
-        Number of classical coordinates C.
-    sim.algorithm.settings.use_gauge_field_force:
-        Whether update_quantum_classical_force adds the gauge-field term (default
-        False).
+    sim.algorithm.settings.use_gauge_field_force: Bool, default: False
+        Whether ``update_quantum_classical_force`` adds the gauge-field term.
 
     Ingredients
     -----------
     h_q: required
-        Quantum Hamiltonian, via update_h_q_tot.
+        Quantum Hamiltonian, via ``update_h_q_tot``.
     h_qc: required
-        Quantum–classical interaction Hamiltonian, via update_h_q_tot.
+        Quantum–classical interaction Hamiltonian, via ``update_h_q_tot``.
     h_c: required
-        Classical Hamiltonian, for the numerical_fssh_hop energy-conservation solve
+        Classical Hamiltonian, for the ``numerical_fssh_hop`` energy-conservation solve
         and the frustrated-hop reversal of the physical momentum.
     dh_qc_dzc: optional, default: finite-difference estimate
         Gradient of the quantum–classical interaction Hamiltonian, for the direction
@@ -3204,12 +3167,13 @@ def update_act_surf_hop_msmash(
         finite-difference estimate when the Model omits it.
     hop: optional, default: ``functions.numerical_fssh_hop``
         Model hop Ingredient for the accepted-hop energy-conservation solve.
-    physical_momentum_reversal: optional, default: ``functions.calc_z_physical_momentum_reversal``
+    physical_momentum_reversal: optional
         Model Ingredient for the frustrated-hop reversal of the physical momentum, for
-        example ``physical_momentum_reversal_numerical``.
+        example ``physical_momentum_reversal_numerical``; by default,
+        ``functions.calc_z_physical_momentum_reversal`` is used.
     gauge_field_force: optional, used only when use_gauge_field_force is True
         Gauge-field contribution to the quantum–classical force, via
-        update_quantum_classical_force.
+        ``update_quantum_classical_force``.
 
     Reads
     -----
@@ -3252,10 +3216,10 @@ def update_act_surf_hop_msmash(
     * B = sim.settings.batch_size
     * C = sim.model.constants.num_classical_coordinates
     * N = sim.model.constants.num_quantum_states
-    * Without the physical_momentum_reversal Ingredient, the frustrated-hop reversal of
-      the physical momentum assumes that the classical Hamiltonian is the sum of a
-      kinetic energy that is quadratic in the physical momenta and a potential energy
-      that depends on the physical positions only.
+    * Without the ``physical_momentum_reversal`` Ingredient, the frustrated-hop
+      reversal of the physical momentum assumes that the classical Hamiltonian is the
+      sum of a kinetic energy that is quadratic in the physical momenta and a potential
+      energy that depends on the physical positions only.
     """
     physical_z_conj_matrix = state[physical_z_conj_matrix_name]
     act_surf_ind_previous = state[act_surf_ind_previous_name].astype(int)
@@ -3279,29 +3243,101 @@ def update_act_surf_hop_msmash(
     act_surf_ind = act_surf_ind_previous[crossing_ind].copy()
     dt = np.full(num_crossing, sim.settings.dt_update)
     done = np.zeros(num_crossing, dtype=bool)
+    diagonalization_recipe = [
+        update_h_q_tot,
+        partial(
+            diagonalize_matrix,
+            matrix_name="h_q_tot",
+            eigvals_name="eigvals",
+            eigvecs_name="eigvecs",
+        ),
+    ]
+    force_recipe = [
+        update_act_surf_wf,
+        partial(update_quantum_classical_force, wf_db_name="act_surf_wf"),
+    ]
+
+    def calc_adb_quantities(z_from):
+        # Eigenvalues, eigenvectors and the quantum–classical force on the active
+        # surface of the crossers at z_from.
+        diagonalization_state, _ = sim.algorithm.execute_recipe_sub_batch(
+            sim, {"z": z_from}, sub_parameters, diagonalization_recipe, num_crossing
+        )
+        force_state, _ = sim.algorithm.execute_recipe_sub_batch(
+            sim,
+            {
+                "z": z_from,
+                "eigvecs": diagonalization_state["eigvecs"],
+                "act_surf_ind": act_surf_ind,
+            },
+            sub_parameters,
+            force_recipe,
+            num_crossing,
+        )
+        return (
+            diagonalization_state["eigvals"],
+            diagonalization_state["eigvecs"],
+            force_state["quantum_classical_force"],
+        )
+
+    def advance_sub_step(
+        z_from, wf_db_from, eigvals_from, eigvecs_from, force_from, dt_sub_step
+    ):
+        # Advance the crossers from the given start by their own sub-step.
+        sub_step_state, _ = sim.algorithm.execute_recipe_sub_batch(
+            sim,
+            {
+                "z": z_from,
+                "wf_db": wf_db_from,
+                "eigvals": eigvals_from,
+                "eigvecs": eigvecs_from,
+                "quantum_classical_force": force_from,
+                "act_surf_ind": act_surf_ind,
+                "dt_sub_step": dt_sub_step,
+            },
+            sub_parameters,
+            [update_z_wf_db_sub_step_msmash],
+            num_crossing,
+        )
+        return (
+            sub_step_state["z"],
+            sub_step_state["wf_db"],
+            sub_step_state["eigvals"],
+            sub_step_state["eigvecs"],
+        )
+
+    def resolve_hop(
+        traj_ind, z_traj, wf_adb_traj, hop_dest_traj, eigvals_traj, eigvecs_traj
+    ):
+        # Resolve the hop of a single crosser with update_z_hop_msmash. Like
+        # update_z_shift_fssh in FSSH, this single-trajectory Task is executed with the
+        # Simulation object itself; the Tasks and Ingredients it uses take the number of
+        # trajectories from the classical coordinates, not from the batch size.
+        hop_state, _ = update_z_hop_msmash(
+            sim,
+            {
+                "z_traj": z_traj,
+                "wf_adb_traj": wf_adb_traj,
+                "act_surf_ind_traj": int(act_surf_ind[traj_ind]),
+                "hop_dest_traj": int(hop_dest_traj),
+                "eigvals_traj": eigvals_traj,
+                "eigvecs_traj": eigvecs_traj,
+                "physical_z_conj_matrix": physical_z_conj_matrix,
+            },
+            functions.slice_parameters(
+                sub_parameters, np.array([traj_ind]), num_crossing
+            ),
+        )
+        return hop_state["z_traj"], hop_state["hop_successful_traj"]
 
     for hop_attempt in range(1, max_hops + 1):
         if done.all():
             break
         z_start = z.copy()
         wf_db_start = wf_db.copy()
-        eigvals_start, eigvecs_start = _diagonalize_h_q_tot(
-            sim, z_start, sub_parameters
-        )
-        quantum_classical_force_start = _calc_quantum_classical_force_act_surf(
-            sim, z_start, eigvecs_start, act_surf_ind, sub_parameters
-        )
-        z_full, wf_db_full, eigvals, eigvecs, quantum_classical_force = _rk4_step(
-            sim,
-            z_start,
-            wf_db_start,
-            eigvals_start,
-            eigvecs_start,
-            quantum_classical_force_start,
-            act_surf_ind,
-            dt,
-            sub_parameters,
-        )
+        eigvals_start, eigvecs_start, force_start = calc_adb_quantities(z_start)
+        start = (z_start, wf_db_start, eigvals_start, eigvecs_start, force_start)
+        z_full, wf_db_full, _, eigvecs = advance_sub_step(*start, dt)
         wf_adb = functions.transform_vec(wf_db_full, eigvecs)
         act_surf_ind_candidate = np.argmax(np.abs(wf_adb) ** 2, axis=1).astype(int)
         settled = (~done) & (act_surf_ind_candidate == act_surf_ind)
@@ -3310,76 +3346,56 @@ def update_act_surf_hop_msmash(
         wf_db = np.where(settled[:, None], wf_db_full, wf_db)
         done = done | settled
 
-        (
-            t_lower,
-            t_upper,
-            z_bisect,
-            wf_db_bisect,
-            eigvals_bisect,
-            eigvecs_bisect,
-            wf_adb_bisect,
-        ) = _bisect_crossing_time(
-            sim,
-            z_start,
-            wf_db_start,
-            eigvals_start,
-            eigvecs_start,
-            quantum_classical_force_start,
-            act_surf_ind,
-            dt,
-            crossing,
-            idx,
-            sub_parameters,
-        )
+        # Bisect each crosser's sub-step to bracket the instant its active-surface
+        # population is overtaken; 10 bisection iterations match the reference
+        # implementation.
+        t_lower = np.zeros(num_crossing)
+        t_upper = dt.copy()
+        for _ in range(10):
+            t_mid = 0.5 * (t_lower + t_upper)
+            z_bisect, wf_db_bisect, eigvals_bisect, eigvecs_bisect = advance_sub_step(
+                *start, t_mid
+            )
+            wf_adb_bisect = functions.transform_vec(wf_db_bisect, eigvecs_bisect)
+            populations = np.abs(wf_adb_bisect) ** 2
+            nonactive_populations = populations.copy()
+            nonactive_populations[idx, act_surf_ind] = -np.inf
+            population_gap = populations[idx, act_surf_ind] - np.max(
+                nonactive_populations, axis=1
+            )
+            t_lower = np.where(crossing & (population_gap > 0), t_mid, t_lower)
+            t_upper = np.where(crossing & ~(population_gap > 0), t_mid, t_upper)
         hop_dest = functions.calc_hop_dest_msmash(wf_adb_bisect, act_surf_ind)
 
         # Probe each crosser at the bracket ends to choose its crossing time: t_upper if
         # the hop is accepted, t_lower if frustrated (the returned z is discarded here).
         t_cross = dt.copy()
         for traj_ind in np.nonzero(crossing)[0]:
-            _, accepted = _resolve_crossing(
-                sim,
+            _, accepted = resolve_hop(
+                traj_ind,
                 z_bisect[traj_ind],
                 wf_adb_bisect[traj_ind],
-                int(act_surf_ind[traj_ind]),
-                int(hop_dest[traj_ind]),
+                hop_dest[traj_ind],
                 eigvals_bisect[traj_ind],
                 eigvecs_bisect[traj_ind],
-                functions.slice_parameters(
-                    sub_parameters, np.array([traj_ind]), num_crossing
-                ),
-                physical_z_conj_matrix,
             )
             t_cross[traj_ind] = t_upper[traj_ind] if accepted else t_lower[traj_ind]
 
         # Advance all crossers to their chosen crossing time, then resolve the hop.
-        z_cross, wf_db_cross, eigvals_cross, eigvecs_cross, _ = _rk4_step(
-            sim,
-            z_start,
-            wf_db_start,
-            eigvals_start,
-            eigvecs_start,
-            quantum_classical_force_start,
-            act_surf_ind,
-            t_cross,
-            sub_parameters,
+        z_cross, wf_db_cross, eigvals_cross, eigvecs_cross = advance_sub_step(
+            *start, t_cross
         )
         wf_adb_cross = functions.transform_vec(wf_db_cross, eigvecs_cross)
         z = np.where(crossing[:, None], z_cross, z)
         wf_db = np.where(crossing[:, None], wf_db_cross, wf_db)
         for traj_ind in np.nonzero(crossing)[0]:
-            z_new, accepted = _resolve_crossing(
-                sim,
+            z_new, accepted = resolve_hop(
+                traj_ind,
                 z[traj_ind],
                 wf_adb_cross[traj_ind],
-                int(act_surf_ind[traj_ind]),
-                int(hop_dest[traj_ind]),
+                hop_dest[traj_ind],
                 eigvals_cross[traj_ind],
                 eigvecs_cross[traj_ind],
-                functions.slice_parameters(
-                    sub_parameters, np.array([traj_ind]), num_crossing
-                ),
-                physical_z_conj_matrix,
             )
             z[traj_ind] = z_new
             if accepted:
@@ -3387,23 +3403,13 @@ def update_act_surf_hop_msmash(
         # Carry the time left after the crossing forward to the next hop attempt.
         dt = np.where(crossing, dt - t_cross, dt)
 
-        # Final attempt: one last full step, resolving any crossing that remains.
+        # Final attempt: one last sub-step over the remaining time, resolving any
+        # crossing that remains.
         if hop_attempt == max_hops and crossing.any():
             final_crossing = crossing
-            eigvals_last, eigvecs_last = _diagonalize_h_q_tot(sim, z, sub_parameters)
-            quantum_classical_force_last = _calc_quantum_classical_force_act_surf(
-                sim, z, eigvecs_last, act_surf_ind, sub_parameters
-            )
-            z_last, wf_db_last, eigvals_last_step, eigvecs_last_step, _ = _rk4_step(
-                sim,
-                z,
-                wf_db,
-                eigvals_last,
-                eigvecs_last,
-                quantum_classical_force_last,
-                act_surf_ind,
-                dt,
-                sub_parameters,
+            eigvals_last, eigvecs_last, force_last = calc_adb_quantities(z)
+            z_last, wf_db_last, eigvals_last_step, eigvecs_last_step = advance_sub_step(
+                z, wf_db, eigvals_last, eigvecs_last, force_last, dt
             )
             wf_adb_last = functions.transform_vec(wf_db_last, eigvecs_last_step)
             act_surf_ind_candidate_last = np.argmax(
@@ -3414,18 +3420,13 @@ def update_act_surf_hop_msmash(
             for traj_ind in np.nonzero(
                 final_crossing & (act_surf_ind_candidate_last != act_surf_ind)
             )[0]:
-                z_new, accepted = _resolve_crossing(
-                    sim,
+                z_new, accepted = resolve_hop(
+                    traj_ind,
                     z[traj_ind],
                     wf_adb_last[traj_ind],
-                    int(act_surf_ind[traj_ind]),
-                    int(act_surf_ind_candidate_last[traj_ind]),
+                    act_surf_ind_candidate_last[traj_ind],
                     eigvals_last_step[traj_ind],
                     eigvecs_last_step[traj_ind],
-                    functions.slice_parameters(
-                        sub_parameters, np.array([traj_ind]), num_crossing
-                    ),
-                    physical_z_conj_matrix,
                 )
                 z[traj_ind] = z_new
                 if accepted:
@@ -3440,27 +3441,33 @@ def update_act_surf_hop_msmash(
     # on this instead of re-diagonalizing). Only the crosser subset is diagonalized.
     # h_q_tot is written back as well, because the next update time step reads it
     # (e.g., for the derivative-coupling force) before recomputing it.
-    sub_sim = _shadow_sim(sim, num_crossing)
-    sub_state, _ = update_h_q_tot(sub_sim, {"z": z}, sub_parameters)
-    sub_state, _ = partial(
-        diagonalize_matrix,
-        matrix_name="h_q_tot",
-        eigvals_name="eigvals",
-        eigvecs_name="eigvecs",
-    )(sub_sim, sub_state, sub_parameters)
-    eigvals_new = sub_state["eigvals"]
-    eigvecs_new = sub_state["eigvecs"]
-    eigvecs_new = _gauge_fix_eigvecs(
-        sim,
-        eigvals_new,
-        eigvecs_new,
-        state[eigvecs_previous_name][crossing_ind],
-        z,
-        sim.algorithm.settings.gauge_fixing,
-        sub_parameters,
+    refresh_state, _ = sim.algorithm.execute_recipe_sub_batch(
+        sim, {"z": z}, sub_parameters, diagonalization_recipe, num_crossing
     )
-    state[h_q_tot_name][crossing_ind] = sub_state["h_q_tot"]
-    state[eigvals_name][crossing_ind] = eigvals_new
+    eigvecs_new = refresh_state["eigvecs"]
+    gauge_fixing = sim.algorithm.settings.get("gauge_fixing", None)
+    if gauge_fixing is not None:
+        gauge_state, _ = sim.algorithm.execute_recipe_sub_batch(
+            sim,
+            {
+                "z": z,
+                "eigvals": refresh_state["eigvals"],
+                "eigvecs": eigvecs_new,
+                "eigvecs_previous": state[eigvecs_previous_name][crossing_ind],
+            },
+            sub_parameters,
+            [
+                partial(
+                    update_eigvecs_gauge,
+                    gauge_fixing=gauge_fixing,
+                    output_eigvecs_name="eigvecs",
+                )
+            ],
+            num_crossing,
+        )
+        eigvecs_new = gauge_state["eigvecs"]
+    state[h_q_tot_name][crossing_ind] = refresh_state["h_q_tot"]
+    state[eigvals_name][crossing_ind] = refresh_state["eigvals"]
     state[eigvecs_name][crossing_ind] = eigvecs_new
     state, parameters = update_act_surf_wf(
         sim,

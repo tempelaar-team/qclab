@@ -2,6 +2,7 @@
 This module contains the Simulation class.
 """
 
+import copy
 import logging
 import numpy as np
 from qclab.constants import Constants
@@ -38,6 +39,31 @@ class Simulation:
         self.model = None
         # Initialize a dictionary to hold the initial state.
         self.initial_state = {}
+
+    def copy_sub_batch(self, batch_size):
+        """
+        Return a copy of the Simulation object for a sub-batch of trajectories.
+
+        The copy has its own settings, with ``batch_size`` set to the number of
+        trajectories in the sub-batch, and shares the Model and Algorithm objects with
+        the Simulation object. Tasks executed with the copy expect a State object
+        holding only the sub-batch, while the settings of the Simulation object are
+        left unchanged.
+
+        .. rubric:: Args
+
+        batch_size: int
+            Number of trajectories in the sub-batch.
+
+        .. rubric:: Returns
+
+        sub_batch_sim: Simulation
+            Copy of the Simulation object for the sub-batch.
+        """
+        sub_batch_sim = copy.copy(self)
+        sub_batch_sim.settings = copy.copy(self.settings)
+        sub_batch_sim.settings.batch_size = batch_size
+        return sub_batch_sim
 
     def initialize_timesteps(self):
         """
