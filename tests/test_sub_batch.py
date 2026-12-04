@@ -7,27 +7,35 @@ from qclab import Simulation, Algorithm, tasks
 from qclab.models import SpinBoson
 
 
-def test_copy_sub_batch():
+def test_execute_task_sub_batch_settings():
     """
-    Simulation.copy_sub_batch returns a copy with its own batch size that shares the
-    Model and Algorithm objects, and leaves the settings of the original unchanged.
+    Simulation.execute_task_sub_batch executes the Task with a copy of the Simulation
+    object whose batch size is that of the sub-batch, sharing the Model and Algorithm
+    objects, and leaves the settings of the Simulation object unchanged.
     """
     sim = Simulation({"batch_size": 10})
     sim.model = SpinBoson()
     sim.algorithm = Algorithm()
-    sub_batch_sim = sim.copy_sub_batch(3)
-    assert sub_batch_sim.settings.batch_size == 3
+
+    def probe_task(sub_batch_sim, state, parameters):
+        state["batch_size"] = sub_batch_sim.settings.batch_size
+        state["model"] = sub_batch_sim.model
+        state["algorithm"] = sub_batch_sim.algorithm
+        sub_batch_sim.settings.dt_update = 0.5
+        return state, parameters
+
+    state, _ = sim.execute_task_sub_batch(probe_task, {}, {}, 3)
+    assert state["batch_size"] == 3
+    assert state["model"] is sim.model
+    assert state["algorithm"] is sim.algorithm
     assert sim.settings.batch_size == 10
-    assert sub_batch_sim.model is sim.model
-    assert sub_batch_sim.algorithm is sim.algorithm
-    sub_batch_sim.settings.dt_update = 0.5
     assert sim.settings.dt_update != 0.5
 
 
-def test_execute_recipe_sub_batch():
+def test_execute_task_sub_batch():
     """
-    Algorithm.execute_recipe_sub_batch executes a Recipe for a sub-batch, giving the
-    same result for the sub-batch as executing it for the full batch.
+    Simulation.execute_task_sub_batch executes a Task for a sub-batch, giving the same
+    result for the sub-batch as executing it for the full batch.
     """
     sim = Simulation({"batch_size": 6})
     sim.model = SpinBoson()
@@ -38,13 +46,13 @@ def test_execute_recipe_sub_batch():
     z = rng.normal(size=(6, num_classical_coordinates)) + 1j * rng.normal(
         size=(6, num_classical_coordinates)
     )
-    recipe = [tasks.update_h_q_tot, tasks.update_classical_force]
-    full_state, _ = sim.algorithm.execute_recipe(sim, {"z": z}, {}, recipe)
     sub_batch_ind = np.array([1, 4])
-    sub_batch_state, _ = sim.algorithm.execute_recipe_sub_batch(
-        sim, {"z": z[sub_batch_ind]}, {}, recipe, len(sub_batch_ind)
-    )
-    for key in ("h_q_tot", "classical_force"):
+    for task in (tasks.update_h_q_tot, tasks.update_classical_force):
+        full_state, _ = task(sim, {"z": z}, {})
+        sub_batch_state, _ = sim.execute_task_sub_batch(
+            task, {"z": z[sub_batch_ind]}, {}, len(sub_batch_ind)
+        )
+        key = "h_q_tot" if task is tasks.update_h_q_tot else "classical_force"
         assert np.allclose(
             sub_batch_state[key], full_state[key][sub_batch_ind], rtol=0.0, atol=1e-12
         )

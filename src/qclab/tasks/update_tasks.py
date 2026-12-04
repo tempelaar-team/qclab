@@ -2787,7 +2787,7 @@ def update_z_wf_db_sub_step_msmash(
     ``update_z_rk4_k4``, because those advance all trajectories by the update time step,
     whereas locating the crossing times needs a different sub-step for each trajectory.
     It is executed on the sub-batch of crossing trajectories through
-    ``Algorithm.execute_recipe_sub_batch``.
+    ``Simulation.execute_task_sub_batch``.
 
     Optional Keyword Arguments
     --------------------------
@@ -3243,35 +3243,45 @@ def update_act_surf_hop_msmash(
     act_surf_ind = act_surf_ind_previous[crossing_ind].copy()
     dt = np.full(num_crossing, sim.settings.dt_update)
     done = np.zeros(num_crossing, dtype=bool)
-    diagonalization_recipe = [
-        update_h_q_tot,
-        partial(
-            diagonalize_matrix,
-            matrix_name="h_q_tot",
-            eigvals_name="eigvals",
-            eigvecs_name="eigvecs",
-        ),
-    ]
-    force_recipe = [
-        update_act_surf_wf,
-        partial(update_quantum_classical_force, wf_db_name="act_surf_wf"),
-    ]
+    diagonalize_h_q_tot = partial(
+        diagonalize_matrix,
+        matrix_name="h_q_tot",
+        eigvals_name="eigvals",
+        eigvecs_name="eigvecs",
+    )
+    update_quantum_classical_force_act_surf = partial(
+        update_quantum_classical_force, wf_db_name="act_surf_wf"
+    )
+
+    def diagonalize_sub_batch(z_from):
+        # Total quantum Hamiltonian, eigenvalues and eigenvectors of the crossers at
+        # z_from.
+        diagonalization_state, _ = sim.execute_task_sub_batch(
+            update_h_q_tot, {"z": z_from}, sub_parameters, num_crossing
+        )
+        diagonalization_state, _ = sim.execute_task_sub_batch(
+            diagonalize_h_q_tot, diagonalization_state, sub_parameters, num_crossing
+        )
+        return diagonalization_state
 
     def calc_adb_quantities(z_from):
         # Eigenvalues, eigenvectors and the quantum–classical force on the active
         # surface of the crossers at z_from.
-        diagonalization_state, _ = sim.algorithm.execute_recipe_sub_batch(
-            sim, {"z": z_from}, sub_parameters, diagonalization_recipe, num_crossing
-        )
-        force_state, _ = sim.algorithm.execute_recipe_sub_batch(
-            sim,
+        diagonalization_state = diagonalize_sub_batch(z_from)
+        force_state, _ = sim.execute_task_sub_batch(
+            update_act_surf_wf,
             {
                 "z": z_from,
                 "eigvecs": diagonalization_state["eigvecs"],
                 "act_surf_ind": act_surf_ind,
             },
             sub_parameters,
-            force_recipe,
+            num_crossing,
+        )
+        force_state, _ = sim.execute_task_sub_batch(
+            update_quantum_classical_force_act_surf,
+            force_state,
+            sub_parameters,
             num_crossing,
         )
         return (
@@ -3284,8 +3294,8 @@ def update_act_surf_hop_msmash(
         z_from, wf_db_from, eigvals_from, eigvecs_from, force_from, dt_sub_step
     ):
         # Advance the crossers from the given start by their own sub-step.
-        sub_step_state, _ = sim.algorithm.execute_recipe_sub_batch(
-            sim,
+        sub_step_state, _ = sim.execute_task_sub_batch(
+            update_z_wf_db_sub_step_msmash,
             {
                 "z": z_from,
                 "wf_db": wf_db_from,
@@ -3296,7 +3306,6 @@ def update_act_surf_hop_msmash(
                 "dt_sub_step": dt_sub_step,
             },
             sub_parameters,
-            [update_z_wf_db_sub_step_msmash],
             num_crossing,
         )
         return (
@@ -3441,14 +3450,16 @@ def update_act_surf_hop_msmash(
     # on this instead of re-diagonalizing). Only the crosser subset is diagonalized.
     # h_q_tot is written back as well, because the next update time step reads it
     # (e.g., for the derivative-coupling force) before recomputing it.
-    refresh_state, _ = sim.algorithm.execute_recipe_sub_batch(
-        sim, {"z": z}, sub_parameters, diagonalization_recipe, num_crossing
-    )
+    refresh_state = diagonalize_sub_batch(z)
     eigvecs_new = refresh_state["eigvecs"]
     gauge_fixing = sim.algorithm.settings.get("gauge_fixing", None)
     if gauge_fixing is not None:
-        gauge_state, _ = sim.algorithm.execute_recipe_sub_batch(
-            sim,
+        gauge_state, _ = sim.execute_task_sub_batch(
+            partial(
+                update_eigvecs_gauge,
+                gauge_fixing=gauge_fixing,
+                output_eigvecs_name="eigvecs",
+            ),
             {
                 "z": z,
                 "eigvals": refresh_state["eigvals"],
@@ -3456,13 +3467,6 @@ def update_act_surf_hop_msmash(
                 "eigvecs_previous": state[eigvecs_previous_name][crossing_ind],
             },
             sub_parameters,
-            [
-                partial(
-                    update_eigvecs_gauge,
-                    gauge_fixing=gauge_fixing,
-                    output_eigvecs_name="eigvecs",
-                )
-            ],
             num_crossing,
         )
         eigvecs_new = gauge_state["eigvecs"]

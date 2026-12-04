@@ -8,7 +8,7 @@ from qclab.constants import Constants
 
 class Algorithm:
     """
-    Algorithm class for defining and executing algorithm recipes.
+    Algorithm class for defining and executing algorithm Recipes.
     """
 
     def __init__(self, default_settings=None, settings=None):
@@ -58,35 +58,3 @@ class Algorithm:
         for func in recipe:
             state, parameters = func(sim, state, parameters)
         return state, parameters
-
-    def execute_recipe_sub_batch(self, sim, state, parameters, recipe, batch_size):
-        """
-        Execute each Task in the given Recipe, in order, for a sub-batch.
-
-        The Tasks are executed with a copy of the Simulation object for the sub-batch
-        (see ``Simulation.copy_sub_batch``), on a State object and a Parameters object
-        holding only the sub-batch.
-
-        .. rubric:: Args
-
-        sim: Simulation
-            The Simulation object.
-        state: dict
-            The State object of the sub-batch.
-        parameters: dict
-            The Parameters object of the sub-batch.
-        recipe: list
-            The Recipe, a list of Tasks.
-        batch_size: int
-            Number of trajectories in the sub-batch.
-
-        .. rubric:: Returns
-
-        state: dict
-            The State object of the sub-batch after executing the Recipe.
-        parameters: dict
-            The Parameters object of the sub-batch after executing the Recipe.
-        """
-        return self.execute_recipe(
-            sim.copy_sub_batch(batch_size), state, parameters, recipe
-        )

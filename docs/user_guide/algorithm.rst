@@ -32,7 +32,7 @@ The empty Algorithm class is:
 
     class Algorithm:
         """
-        Algorithm class for defining and executing algorithm recipes.
+        Algorithm class for defining and executing algorithm Recipes.
         """
 
         def __init__(self, default_settings=None, settings=None):
@@ -59,8 +59,25 @@ The empty Algorithm class is:
 
         def execute_recipe(self, sim, state, parameters, recipe):
             """
-            Carry out the given recipe for the simulation by running
-            each task in the recipe.
+            Execute each Task in the given Recipe, in order.
+
+            .. rubric:: Args
+
+            sim: Simulation
+                The Simulation object.
+            state: dict
+                The State object.
+            parameters: dict
+                The Parameters object.
+            recipe: list
+                The Recipe, a list of Tasks.
+
+            .. rubric:: Returns
+
+            state: dict
+                The State object after executing the Recipe.
+            parameters: dict
+                The Parameters object after executing the Recipe.
             """
             for func in recipe:
                 state, parameters = func(sim, state, parameters)

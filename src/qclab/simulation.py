@@ -40,30 +40,38 @@ class Simulation:
         # Initialize a dictionary to hold the initial state.
         self.initial_state = {}
 
-    def copy_sub_batch(self, batch_size):
+    def execute_task_sub_batch(self, task, state, parameters, batch_size):
         """
-        Return a copy of the Simulation object for a sub-batch of trajectories.
+        Execute a Task for a sub-batch of trajectories.
 
-        The copy has its own settings, with ``batch_size`` set to the number of
-        trajectories in the sub-batch, and shares the Model and Algorithm objects with
-        the Simulation object. Tasks executed with the copy expect a State object
-        holding only the sub-batch, while the settings of the Simulation object are
-        left unchanged.
+        The Task is executed with a copy of the Simulation object whose settings have
+        ``batch_size`` set to the number of trajectories in the sub-batch, on a State
+        object and a Parameters object holding only the sub-batch. The copy shares the
+        Model and Algorithm objects with the Simulation object, whose settings are left
+        unchanged.
 
         .. rubric:: Args
 
+        task: callable
+            The Task.
+        state: dict
+            The State object of the sub-batch.
+        parameters: dict
+            The Parameters object of the sub-batch.
         batch_size: int
             Number of trajectories in the sub-batch.
 
         .. rubric:: Returns
 
-        sub_batch_sim: Simulation
-            Copy of the Simulation object for the sub-batch.
+        state: dict
+            The State object of the sub-batch after executing the Task.
+        parameters: dict
+            The Parameters object of the sub-batch after executing the Task.
         """
         sub_batch_sim = copy.copy(self)
         sub_batch_sim.settings = copy.copy(self.settings)
         sub_batch_sim.settings.batch_size = batch_size
-        return sub_batch_sim
+        return task(sub_batch_sim, state, parameters)
 
     def initialize_timesteps(self):
         """
