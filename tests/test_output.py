@@ -21,6 +21,7 @@ from qclab.algorithms import (
     MeanField,
     FewestSwitchesSurfaceHopping,
     MultiStateMappingApproachToSurfaceHopping,
+    LandauZenerSurfaceHopping,
 )
 from qclab.dynamics import serial_driver, parallel_driver_multiprocessing
 
@@ -77,12 +78,20 @@ def test_output_serial():
             MeanField,
             FewestSwitchesSurfaceHopping,
             MultiStateMappingApproachToSurfaceHopping,
+            LandauZenerSurfaceHopping,
         ]:
             if (
                 algorithm_class is MultiStateMappingApproachToSurfaceHopping
                 and model_class is HolsteinLatticeReciprocalSpace
             ):
                 # The default MSMASH sampling assumes a site (real-space) diabatic basis.
+                continue
+            if (
+                algorithm_class is LandauZenerSurfaceHopping
+                and model_class is FMOComplex
+            ):
+                # With FMOComplex at these settings, LZSH hops thousands of times, so its
+                # output is sensitive to round-off that differs between platforms.
                 continue
             print(f"Testing {model_class.__name__} with {algorithm_class.__name__}")
 
@@ -128,12 +137,20 @@ def test_output_multiprocessing():
             MeanField,
             FewestSwitchesSurfaceHopping,
             MultiStateMappingApproachToSurfaceHopping,
+            LandauZenerSurfaceHopping,
         ]:
             if (
                 algorithm_class is MultiStateMappingApproachToSurfaceHopping
                 and model_class is HolsteinLatticeReciprocalSpace
             ):
                 # The default MSMASH sampling assumes a site (real-space) diabatic basis.
+                continue
+            if (
+                algorithm_class is LandauZenerSurfaceHopping
+                and model_class is FMOComplex
+            ):
+                # With FMOComplex at these settings, LZSH hops thousands of times, so its
+                # output is sensitive to round-off that differs between platforms.
                 continue
             print(f"Testing {model_class.__name__} with {algorithm_class.__name__}")
 
@@ -176,7 +193,18 @@ def test_output_different_h():
         TullyProblemTwo,
         TullyProblemThree,
     ]:
-        for algorithm_class in [MeanField, FewestSwitchesSurfaceHopping]:
+        for algorithm_class in [
+            MeanField,
+            FewestSwitchesSurfaceHopping,
+            LandauZenerSurfaceHopping,
+        ]:
+            if (
+                algorithm_class is LandauZenerSurfaceHopping
+                and model_class is FMOComplex
+            ):
+                # With FMOComplex at these settings, LZSH hops thousands of times, so its
+                # output is sensitive to round-off that differs between platforms.
+                continue
             print(f"Testing {model_class.__name__} with {algorithm_class.__name__}")
 
             sim = Simulation(model_sim_settings[model_class.__name__])
