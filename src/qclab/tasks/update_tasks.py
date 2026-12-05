@@ -1163,21 +1163,23 @@ def update_hop_prob_lzsh(
         )
     )
     with np.errstate(all="ignore"):
-        # A minimum needs a sign change of the slope and a positive curvature.
+        # A minimum needs the slope to go from negative to non-negative, which counts
+        # each minimum in one window only, and a positive curvature.
         slope = (eigval_gap - eigval_gap_previous) / dt
         slope_previous = (eigval_gap_previous - eigval_gap_previous_2) / dt
         curvature = (
             (eigval_gap - 2 * eigval_gap_previous + eigval_gap_previous_2) / dt / dt
         )
         minimum_bool = (state_inds != act_surf_ind_col) & ~(
-            (slope * slope_previous > 0) | (curvature <= 0)
+            (slope * slope_previous > 0) | (slope_previous == 0) | (curvature <= 0)
         )
         # The vertex of the parabola through the three gaps gives the minimal gap.
         coeff_a = curvature / 2
         coeff_b = (eigval_gap - eigval_gap_previous_2) / (2 * dt)
         t_min = -coeff_b / (2 * coeff_a)
         eigval_gap_min = coeff_a * t_min * t_min + coeff_b * t_min + eigval_gap_previous
-        # A negative radicand gives zero hopping probability.
+        # A negative radicand gives zero hopping probability, and a zero minimal gap
+        # gives a hopping probability of one.
         positive_bool = minimum_bool & ~(eigval_gap_min * curvature < 0)
         sqrt_eigval_gap_curvature = np.sqrt(
             np.where(positive_bool, eigval_gap_min * curvature, 0.0)
@@ -1185,7 +1187,7 @@ def update_hop_prob_lzsh(
         adiabaticity = np.where(
             sqrt_eigval_gap_curvature != 0,
             0.25 * (eigval_gap_min * eigval_gap_min) / sqrt_eigval_gap_curvature,
-            np.inf,
+            np.where(eigval_gap_min == 0, 0.0, np.inf),
         )
     # P from the formula above, as exp(-2 pi adiabaticity); NaN entries give zero.
     hop_prob_all = np.zeros((batch_size, num_quantum_states))

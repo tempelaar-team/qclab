@@ -119,6 +119,50 @@ def test_lzsh_hop_probability_needs_three_time_steps():
     np.testing.assert_array_equal(state["hop_prob"], np.zeros((2, 3)))
 
 
+def _hop_prob_two_states(eigval_gaps, dt):
+    """
+    Hopping probabilities of ``update_hop_prob_lzsh`` for two states, with the active
+    surface on the lower state and one trajectory per row of ``eigval_gaps``, which
+    holds the gaps at the update time steps t - 2 dt, t - dt and t.
+    """
+    eigval_gaps = np.atleast_2d(eigval_gaps)
+    batch_size = len(eigval_gaps)
+    sim = SimpleNamespace(
+        settings=SimpleNamespace(batch_size=batch_size, dt_update=dt),
+        model=SimpleNamespace(constants=SimpleNamespace(num_quantum_states=2)),
+    )
+    eigvals = np.zeros((3, batch_size, 2))
+    eigvals[:, :, 1] = eigval_gaps.T
+    state = {
+        "eigvals_previous_2": eigvals[0],
+        "eigvals_previous": eigvals[1],
+        "eigvals": eigvals[2],
+        "act_surf_ind": np.zeros(batch_size, dtype=int),
+    }
+    state, _ = tasks.update_hop_prob_lzsh(sim, state, {})
+    return state["hop_prob"][:, 1]
+
+
+def test_lzsh_hop_probability_one_window_per_minimum():
+    """
+    A minimum spread over two equal gaps is counted in one of the two overlapping
+    windows of three update time steps only, so it gives one hopping attempt.
+    """
+    # Gaps 1, 0.5, 0.5, 1 at four update time steps, seen through both windows.
+    hop_prob = _hop_prob_two_states([[1.0, 0.5, 0.5], [0.5, 0.5, 1.0]], dt=1.0)
+    assert hop_prob[0] > 0
+    assert hop_prob[1] == 0
+
+
+def test_lzsh_hop_probability_zero_gap():
+    """
+    A minimal gap of zero gives a hopping probability of one, the limit of the
+    Landau–Zener formula.
+    """
+    hop_prob = _hop_prob_two_states([1.0, 0.0, 1.0], dt=1.0)
+    np.testing.assert_array_equal(hop_prob, [1.0])
+
+
 def test_lzsh_independent_of_representation():
     """
     LZSH gives the same results for the Holstein lattice in real space and in reciprocal
