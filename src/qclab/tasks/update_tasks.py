@@ -1059,6 +1059,171 @@ def update_hop_prob_fssh(
     return state, parameters
 
 
+def update_hop_prob_lzsh(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    eigvals_name: str = "eigvals",
+    eigvals_previous_name: str = "eigvals_previous",
+    eigvals_previous_2_name: str = "eigvals_previous_2",
+    act_surf_ind_name: str = "act_surf_ind",
+    hop_prob_name: str = "hop_prob",
+    target_selection: str = "maximum_curvature",
+):
+    """
+    Updates the Landau–Zener hopping probabilities from the active surface.
+
+    For each pair of the active surface :math:`a` and another state :math:`\\beta`, the
+    gap :math:`\\Delta E = \\lvert E_\\beta - E_a \\rvert` over the last three update
+    time steps is tested for a minimum; a parabola through the three points gives the
+    minimal gap :math:`\\Delta E_{\\min}` and the second time derivative
+    :math:`\\Delta\\ddot{E}` of the gap. The hopping probability is then
+
+    .. math::
+
+        P_{a \\rightarrow \\beta} = \\exp\\left(-\\frac{\\pi}{2}\\sqrt{\\frac{\\Delta E_{\\min}^3}{\\Delta\\ddot{E}}}\\right).
+
+    With more than two states, only one target keeps its probability, chosen by
+    ``target_selection``. Probabilities summing to more than one are normalized. The
+    probabilities are zero until eigenvalues from three update time steps are available.
+
+    Optional Keyword Arguments
+    --------------------------
+    eigvals_name:
+        Name of the current eigenvalues in the State object.
+    eigvals_previous_name:
+        Name of the eigenvalues of the previous update time step in the State object.
+    eigvals_previous_2_name:
+        Name of the eigenvalues of two update time steps ago in the State object.
+    act_surf_ind_name:
+        Name of the active surface index in the State object.
+    hop_prob_name:
+        Name under which to store the hopping probabilities in the State object.
+    target_selection: default: ``"maximum_curvature"``
+        Rule for the hopping probabilities when more than two states are present:
+        ``"maximum_curvature"``, ``"maximum_probability"`` or ``"nearest"``, which keep
+        only the target with the largest :math:`\\Delta\\ddot{E}`, the largest
+        probability or the smallest gap, or ``"normalized_probability"``, which keeps
+        every target (see Notes).
+
+    Constants and Settings
+    ----------------------
+    sim.settings.dt_update: float
+        Update time step.
+
+    Reads
+    -----
+    state[eigvals_name]: ndarray of shape (B, N), dtype=float64
+        Eigenvalues of the total quantum Hamiltonian at the current update time step.
+    state[eigvals_previous_name]: ndarray of shape (B, N), dtype=float64 (optional)
+        Eigenvalues of the total quantum Hamiltonian at the previous update time step.
+    state[eigvals_previous_2_name]: ndarray of shape (B, N), dtype=float64 (optional)
+        Eigenvalues of the total quantum Hamiltonian two update time steps ago.
+    state[act_surf_ind_name]: ndarray of shape (B,), dtype=int
+        Active surface index.
+
+    Writes
+    ------
+    state[hop_prob_name]: ndarray of shape (B, N), dtype=float64
+        Hopping probability to each state.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    * ``"normalized_probability"`` is the multi-state extension of Smith & Akimov
+      (J. Phys. Chem. Lett. 2020, 11 (4), 1456–1465.
+      https://doi.org/10.1021/acs.jpclett.9b03687). Jíra et al. (2025) found it to give
+      incorrect results for their three-state model systems and recommend
+      ``"maximum_curvature"``.
+    """
+    num_quantum_states = sim.model.constants.num_quantum_states
+    batch_size = sim.settings.batch_size
+    if eigvals_previous_2_name not in state:
+        state[hop_prob_name] = np.zeros((batch_size, num_quantum_states))
+        return state, parameters
+    dt = sim.settings.dt_update
+    act_surf_ind = state[act_surf_ind_name]
+    traj_inds = np.arange(batch_size)
+    state_inds = np.arange(num_quantum_states)[np.newaxis, :]
+    act_surf_ind_col = np.asarray(act_surf_ind)[:, np.newaxis]
+
+    # Gap E_upper - E_lower for each pair (active surface, state), at the three
+    # update time steps.
+    eigval_gap, eigval_gap_previous, eigval_gap_previous_2 = (
+        np.where(
+            state_inds > act_surf_ind_col,
+            eigvals_step - eigvals_step[traj_inds, act_surf_ind][:, np.newaxis],
+            eigvals_step[traj_inds, act_surf_ind][:, np.newaxis] - eigvals_step,
+        )
+        for eigvals_step in (
+            state[eigvals_name],
+            state[eigvals_previous_name],
+            state[eigvals_previous_2_name],
+        )
+    )
+    with np.errstate(all="ignore"):
+        # A minimum needs a sign change of the slope and a positive curvature.
+        slope = (eigval_gap - eigval_gap_previous) / dt
+        slope_previous = (eigval_gap_previous - eigval_gap_previous_2) / dt
+        curvature = (
+            (eigval_gap - 2 * eigval_gap_previous + eigval_gap_previous_2) / dt / dt
+        )
+        minimum_bool = (state_inds != act_surf_ind_col) & ~(
+            (slope * slope_previous > 0) | (curvature <= 0)
+        )
+        # The vertex of the parabola through the three gaps gives the minimal gap.
+        coeff_a = curvature / 2
+        coeff_b = (eigval_gap - eigval_gap_previous_2) / (2 * dt)
+        t_min = -coeff_b / (2 * coeff_a)
+        eigval_gap_min = coeff_a * t_min * t_min + coeff_b * t_min + eigval_gap_previous
+        # A negative radicand gives zero hopping probability.
+        positive_bool = minimum_bool & ~(eigval_gap_min * curvature < 0)
+        sqrt_eigval_gap_curvature = np.sqrt(
+            np.where(positive_bool, eigval_gap_min * curvature, 0.0)
+        )
+        adiabaticity = np.where(
+            sqrt_eigval_gap_curvature != 0,
+            0.25 * (eigval_gap_min * eigval_gap_min) / sqrt_eigval_gap_curvature,
+            np.inf,
+        )
+    # P from the formula above, as exp(-2 pi adiabaticity); NaN entries give zero.
+    hop_prob_all = np.zeros((batch_size, num_quantum_states))
+    hop_prob_all[positive_bool] = np.nan_to_num(
+        np.exp(-2 * np.pi * adiabaticity[positive_bool]), nan=0.0
+    )
+    # With more than two states, only the target chosen by the selection rule keeps its
+    # probability.
+    if num_quantum_states > 2 and target_selection != "normalized_probability":
+        if target_selection == "maximum_curvature":
+            score = np.where(minimum_bool & ~np.isnan(curvature), curvature, -np.inf)
+            keep_bool = score > -np.inf
+        elif target_selection == "maximum_probability":
+            score = np.where(minimum_bool, hop_prob_all, -np.inf)
+            keep_bool = score > 0
+        elif target_selection == "nearest":
+            score = np.where(minimum_bool & ~np.isnan(eigval_gap), -eigval_gap, -np.inf)
+            keep_bool = score > -np.inf
+        else:
+            raise ValueError(f"Unknown target selection {target_selection!r}.")
+        target_state_ind = np.argmax(score, axis=1)
+        hop_prob = np.zeros((batch_size, num_quantum_states))
+        target_bool = keep_bool[traj_inds, target_state_ind]
+        hop_prob[traj_inds[target_bool], target_state_ind[target_bool]] = hop_prob_all[
+            traj_inds[target_bool], target_state_ind[target_bool]
+        ]
+    else:
+        hop_prob = np.where(minimum_bool, hop_prob_all, 0.0)
+    # Normalize probabilities that sum to more than one.
+    hop_prob_sum = np.sum(hop_prob, axis=1)
+    normalize_bool = hop_prob_sum > 1
+    hop_prob[normalize_bool] = (
+        hop_prob[normalize_bool] / hop_prob_sum[normalize_bool, np.newaxis]
+    )
+    state[hop_prob_name] = hop_prob
+    return state, parameters
+
+
 def update_hop_inds_fssh(
     sim: Simulation,
     state: dict,
@@ -1225,6 +1390,69 @@ def update_z_shift_fssh(
         )
     state[hop_successful_traj_name] = hopped
     state[z_shift_traj_name] = z_shift
+    return state, parameters
+
+
+def update_resc_dir_z_pairs_isotropic(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    physical_z_conj_matrix_name: str = "physical_z_conj_matrix",
+    resc_dir_z_pairs_name: str = "resc_dir_z_pairs",
+):
+    """
+    Updates the isotropic momentum rescaling directions for every pair of states.
+
+    The directions are stored in the layout ``update_hop_vals_fssh`` accepts
+    through ``derivative_coupling_dzc_name``. QC Lab's hop Ingredients return a
+    coordinate shift of :math:`-i\\gamma` times the direction, where :math:`\\gamma` is
+    the rescaling factor the hop Ingredient solves for. The direction is
+    :math:`(z - S z^{*})/(2i)`, the physical momentum component of :math:`z` divided
+    by :math:`i`, with :math:`S` the physical z-conjugation matrix (see
+    ``initialize_physical_z_conj_matrix``). The shift then scales all physical
+    momenta by a common factor and leaves all physical positions fixed.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the complex-valued classical coordinates in the State object.
+    physical_z_conj_matrix_name:
+        Name of the physical z-conjugation matrix in the State object.
+    resc_dir_z_pairs_name:
+        Name under which to store the rescaling directions in the State object.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[physical_z_conj_matrix_name]: ndarray of shape (C, C), dtype=complex128
+        Physical z-conjugation matrix.
+
+    Writes
+    ------
+    state[resc_dir_z_pairs_name]: ndarray of shape (B, C, N, N), dtype=complex128
+        Rescaling direction of each trajectory, the same for every pair of states.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * ``update_hop_vals_fssh`` gives precedence to a Model's
+      ``rescaling_direction_fssh`` Ingredient, if present, over these directions.
+    """
+    num_quantum_states = sim.model.constants.num_quantum_states
+    resc_dir_z = (
+        functions.calc_z_physical_momentum_component(
+            state[z_name], state[physical_z_conj_matrix_name]
+        )
+        / 1j
+    )
+    state[resc_dir_z_pairs_name] = np.broadcast_to(
+        resc_dir_z[:, :, np.newaxis, np.newaxis],
+        (*resc_dir_z.shape, num_quantum_states, num_quantum_states),
+    )
     return state, parameters
 
 
