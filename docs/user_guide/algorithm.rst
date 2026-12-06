@@ -231,6 +231,37 @@ Portions of this implementation are derived from `multimash <https://github.com/
       :linenos:
       :pyobject: MultiStateMappingApproachToSurfaceHopping
 
+.. _lzsh_source:
+
+Landau–Zener Surface Hopping Example
+------------------------------------
+
+We also include the source code for the Landau–Zener surface hopping algorithm below. This algorithm is defined in the ``qclab.algorithms.LandauZenerSurfaceHopping`` module and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+
+.. list-table:: LZSH collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system.
+   * - ``classical_energy``
+     - The classical energy of the system.
+   * - ``dm_db``
+     - The diabatic density matrix of the quantum subsystem.
+   * - ``t``
+     - The time points of the simulation.
+
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/landau_zener_surface_hopping.py
+      :language: python
+      :linenos:
+      :pyobject: LandauZenerSurfaceHopping
+
 .. _ab_initio_fssh_source:
 
 Ab Initio Surface Hopping Example
