@@ -10,3 +10,6 @@ from qclab.algorithms.fewest_switches_surface_hopping import (
 from qclab.algorithms.multi_state_mapping_approach_to_surface_hopping import (
     MultiStateMappingApproachToSurfaceHopping,
 )
+from qclab.algorithms.landau_zener_surface_hopping import (
+    LandauZenerSurfaceHopping,
+)

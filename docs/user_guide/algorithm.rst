@@ -32,7 +32,7 @@ The empty Algorithm class is:
 
     class Algorithm:
         """
-        Algorithm class for defining and executing algorithm recipes.
+        Algorithm class for defining and executing algorithm Recipes.
         """
 
         def __init__(self, default_settings=None, settings=None):
@@ -59,8 +59,25 @@ The empty Algorithm class is:
 
         def execute_recipe(self, sim, state, parameters, recipe):
             """
-            Carry out the given recipe for the simulation by running
-            each task in the recipe.
+            Execute each Task in the given Recipe, in order.
+
+            .. rubric:: Args
+
+            sim: Simulation
+                The Simulation object.
+            state: dict
+                The State object.
+            parameters: dict
+                The Parameters object.
+            recipe: list
+                The Recipe, a list of Tasks.
+
+            .. rubric:: Returns
+
+            state: dict
+                The State object after executing the Recipe.
+            parameters: dict
+                The Parameters object after executing the Recipe.
             """
             for func in recipe:
                 state, parameters = func(sim, state, parameters)
@@ -213,6 +230,37 @@ Portions of this implementation are derived from `multimash <https://github.com/
       :language: python
       :linenos:
       :pyobject: MultiStateMappingApproachToSurfaceHopping
+
+.. _lzsh_source:
+
+Landau–Zener Surface Hopping Example
+------------------------------------
+
+We also include the source code for the Landau–Zener surface hopping algorithm below. This algorithm is defined in the ``qclab.algorithms.LandauZenerSurfaceHopping`` module and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+
+.. list-table:: LZSH collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system.
+   * - ``classical_energy``
+     - The classical energy of the system.
+   * - ``dm_db``
+     - The diabatic density matrix of the quantum subsystem.
+   * - ``t``
+     - The time points of the simulation.
+
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/landau_zener_surface_hopping.py
+      :language: python
+      :linenos:
+      :pyobject: LandauZenerSurfaceHopping
 
 .. _ab_initio_fssh_source:
 

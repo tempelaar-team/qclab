@@ -2,6 +2,12 @@
 This module contains the MultiStateMappingApproachToSurfaceHopping algorithm class.
 """
 
+# Portions of this Algorithm, including Tasks and functions it uses from qclab.tasks
+# and qclab.functions, are derived from multimash
+# (https://github.com/jruneson/multimash, commit 4756b9e), Copyright (c) 2023 Johan
+# Runeson, used under the MIT License; see
+# src/qclab/algorithms/licenses/multimash_LICENSE.
+
 from functools import partial
 from qclab.algorithm import Algorithm
 from qclab import tasks
@@ -18,11 +24,6 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
 
     Johan Runeson is acknowledged for reviewing this implementation.
     """
-
-    # Portions of this algorithm are derived from multimash
-    # (https://github.com/jruneson/multimash, commit 4756b9e), Copyright (c) 2023
-    # Johan Runeson, used under the MIT License; see
-    # src/qclab/algorithms/licenses/multimash_LICENSE.
 
     def __init__(self, settings=None):
         if settings is None:
