@@ -2367,6 +2367,7 @@ def update_adb_connection(
     quantum_classical_force_name: str = "quantum_classical_force",
     derivative_coupling_dzc_name: str = "derivative_coupling_dzc",
     wf_overlaps_name: str = "aip_wf_overlaps",
+    gauge_signs_adb_name: str = "gauge_signs_adb",
     update_derivative_coupling: bool = False,
 ):
     """
@@ -2387,7 +2388,13 @@ def update_adb_connection(
 
     and :math:`U` is a matrix of adiabatic states (column vectors).
 
-    Updates the derivative coupling if needed.
+    If ``use_wf_overlaps_for_adb_connection`` is True and wavefunction overlaps are
+    present, the adiabatic connection follows from the overlaps by finite difference.
+    Otherwise it follows from the derivative coupling tensor, which is calculated if
+    absent or if ``update_derivative_coupling`` is True. A newly calculated derivative
+    coupling tensor is brought into the tracked gauge (see
+    ``update_wf_overlaps_gauge``). Wavefunction overlaps must already be in the tracked
+    gauge.
 
     Optional Keyword Arguments
     --------------------------
@@ -2401,50 +2408,62 @@ def update_adb_connection(
         Name of the quantum-classical force in the State object.
     derivative_coupling_dzc_name:
         Name of the derivative coupling tensor in the State object.
-    use_wf_overlaps:
-        Boolean indicating if the wavefunction overlaps should be used to construct
-        the adiabatic connection.
     wf_overlaps_name:
         Name of the wavefunction overlaps in the State object.
+    gauge_signs_adb_name:
+        Name of the adiabatic gauge signs in the State object.
+    update_derivative_coupling:
+        If True, recalculates the derivative coupling tensor when the adiabatic
+        connection follows from it.
 
     Constants and Settings
     ----------------------
+    sim.settings.dt_update: float
+        Update time step.
     sim.algorithm.settings.use_wf_overlaps_for_adb_connection: bool, default: False
         If True, uses a finite difference formula to construct the adiabatic connection
-        from wavefunction overlaps. If False, uses the derivative coupling.
+        from wavefunction overlaps. If False, uses the derivative coupling tensor.
 
     Ingredients
     -----------
-    adb_connection:
-        Adiabatic connection matrix.
     derivative_coupling_dzc:
-        Derivative coupling matrix.
+        Derivative coupling tensor, through ``update_derivative_coupling_dzc``.
 
     Reads
     -----
     state[z_name]: ndarray of shape (B, C), dtype=complex128
         Complex-valued classical coordinates.
-    state[wf_overlaps_name]: ndarray of shape (B, N, N), dtype=float64
-        Wavefunction overlaps.
+    state[classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Classical force.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum-classical force.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128 (optional)
+        Derivative coupling tensor.
+    state[wf_overlaps_name]: ndarray of shape (B, N, N), dtype=float64 (optional)
+        Wavefunction overlaps in the tracked gauge.
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64 (optional)
+        Adiabatic gauge signs, applied to a newly calculated derivative coupling tensor.
 
     Writes
     ------
     state[adb_connection_name]: ndarray of shape (B, N, N), dtype=complex128
         Adiabatic connection.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128
+        Derivative coupling tensor in the tracked gauge, if newly calculated.
 
     Notes
     -----
     * B = sim.settings.batch_size
     * N = sim.model.constants.num_quantum_states
     * C = sim.model.constants.num_classical_coordinates
+    * M >= N is the number of states in the wavefunction overlaps.
     """
 
-    use_wf_overlaps = sim.algorithm.settings.use_wf_overlaps_for_adb_connection
+    use_wf_overlaps = sim.algorithm.settings.get(
+        "use_wf_overlaps_for_adb_connection", False
+    )
 
     if wf_overlaps_name in state.keys() and use_wf_overlaps:
-        state, parameters = update_wf_overlaps_gauge(
-            sim, state, parameters, wf_overlaps_name=wf_overlaps_name
-        )
         A = state[wf_overlaps_name]
         state[adb_connection_name] = (1 / (2 * sim.settings.dt_update)) * (
             A - np.transpose(A, axes=(0, 2, 1))
@@ -2469,11 +2488,8 @@ def update_adb_connection(
                 sim,
                 state,
                 parameters,
-                wf_overlaps_name=wf_overlaps_name,
                 derivative_coupling_dzc_name=derivative_coupling_dzc_name,
-            )
-            state, parameters = update_wf_overlaps_gauge(
-                sim, state, parameters, wf_overlaps_name=wf_overlaps_name
+                gauge_signs_adb_name=gauge_signs_adb_name,
             )
             derivative_coupling_dzc = state[derivative_coupling_dzc_name]
         B = np.sum(
@@ -2817,41 +2833,54 @@ def update_derivative_coupling_dzc_gauge(
     sim: Simulation,
     state: dict,
     parameters: dict,
-    wf_overlaps_name: str = "aip_wf_overlaps",
     derivative_coupling_dzc_name: str = "derivative_coupling_dzc",
+    gauge_signs_adb_name: str = "gauge_signs_adb",
 ):
     """
-    Updates the gauge of the derivative coupling tensor using the wavefunction overlaps.
-    Assumes real-valued wavefunction overlaps.
+    Updates the gauge of the derivative coupling tensor using the adiabatic gauge signs.
+
+    The derivative coupling tensor must come from the same electronic-structure
+    calculation as the most recent wavefunction overlaps, so that the adiabatic gauge
+    signs determined by ``update_wf_overlaps_gauge`` bring it into the tracked gauge.
+    Call this Task once for each newly calculated derivative coupling tensor; a second
+    call reverses the first.
 
     Optional Keyword Arguments
     --------------------------
-    wf_overlaps_name:
-        Name of the wavefunction overlaps in the State object.
     derivative_coupling_dzc_name:
         Name of the derivative coupling tensor in the State object.
+    gauge_signs_adb_name:
+        Name of the adiabatic gauge signs in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
 
     Reads
     -----
-    state[wf_overlaps_name]: ndarray of shape (B, N), dtype=float64
-        Wavefunction overlaps.
-    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=float64
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64 (optional)
+        Signs that bring the current adiabatic states into the tracked gauge.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128
         Derivative coupling tensor.
 
     Writes
     ------
-    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=float64
-        Derivative coupling tensor in the updated gauge.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128
+        Derivative coupling tensor in the tracked gauge.
 
     Notes
     -----
     * B = sim.settings.batch_size
     * N = sim.model.constants.num_quantum_states
     * C = sim.model.constants.num_classical_coordinates
+    * M >= N is the number of states in the wavefunction overlaps.
+    * Without gauge signs, i.e. before the first wavefunction overlaps, the derivative
+      coupling tensor is left unchanged.
     """
-    if wf_overlaps_name in state.keys():
-        wf_overlaps = np.einsum("tii->ti", state[wf_overlaps_name])
-        signs = np.sign(wf_overlaps)
+    if gauge_signs_adb_name in state.keys():
+        num_quantum_states = sim.model.constants.num_quantum_states
+        signs = state[gauge_signs_adb_name][:, :num_quantum_states]
         state[derivative_coupling_dzc_name] = np.einsum(
             "ti,tcij,tj->tcij",
             signs,
@@ -2867,36 +2896,63 @@ def update_wf_overlaps_gauge(
     state: dict,
     parameters: dict,
     wf_overlaps_name: str = "aip_wf_overlaps",
+    gauge_signs_adb_name: str = "gauge_signs_adb",
 ):
     """
-    Updates the gauge of the overlap matrix. Assumes real-valued overlaps.
+    Updates the gauge of the wavefunction overlaps and the adiabatic gauge signs.
+
+    Electronic-structure codes return adiabatic states with arbitrary signs at each
+    geometry. The tracked gauge is the sign convention of the adiabatic states carried
+    over from one update time step to the next: the sign of each adiabatic state is
+    chosen such that its overlap with itself at the previous update time step is
+    positive. The adiabatic gauge signs hold these signs relative to the output of the
+    electronic-structure code. The overlaps
+    :math:`S_{\\alpha\\beta} = \\langle \\alpha(t - \\Delta t) | \\beta(t) \\rangle`
+    are brought into the tracked gauge: the rows are multiplied by the gauge signs of
+    the previous adiabatic states, and the columns by the gauge signs of the current
+    adiabatic states, chosen such that the diagonal becomes positive.
+
+    Call this Task once for each newly calculated overlap matrix; a second call would
+    carry the gauge signs over twice.
 
     Optional Keyword Arguments
     --------------------------
     wf_overlaps_name:
-        The name of the wavefunction overlaps in the State object.
+        Name of the wavefunction overlaps in the State object.
+    gauge_signs_adb_name:
+        Name of the adiabatic gauge signs in the State object.
 
     Reads
     -----
-    state[wf_overlaps_name]: ndarray of shape (B, N), dtype=float64
-        Wavefunction overlaps.
+    state[wf_overlaps_name]: ndarray of shape (B, M, M), dtype=float64
+        Wavefunction overlaps between the previous and current adiabatic states.
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64 (optional)
+        Gauge signs of the previous adiabatic states. All signs are positive if absent.
 
     Writes
     ------
-    state[wf_overlaps_name]: ndarray of shape (B, N), dtype=float64
-        Wavefunction overlaps in the updated gauge.
+    state[wf_overlaps_name]: ndarray of shape (B, M, M), dtype=float64
+        Wavefunction overlaps in the tracked gauge.
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64
+        Gauge signs of the current adiabatic states.
 
     Notes
     -----
     * B = sim.settings.batch_size
-    * N = sim.model.constants.num_quantum_states
+    * M >= sim.model.constants.num_quantum_states is the number of states in the
+      wavefunction overlaps.
+    * Assumes real-valued wavefunction overlaps; the gauge freedom of each adiabatic
+      state is then a sign.
     """
     if wf_overlaps_name in state.keys():
-        wf_overlaps = np.einsum("tii->ti", state[wf_overlaps_name])
-        signs = np.sign(wf_overlaps)
-        state[wf_overlaps_name] = np.einsum(
-            "tij,tj->tij", state[wf_overlaps_name], signs, optimize="greedy"
+        wf_overlaps = state[wf_overlaps_name]
+        signs_previous = state.get(
+            gauge_signs_adb_name, np.ones(np.shape(wf_overlaps)[:2])
         )
+        wf_overlaps = signs_previous[:, :, np.newaxis] * wf_overlaps
+        signs = np.where(np.real(np.einsum("tii->ti", wf_overlaps)) < 0, -1.0, 1.0)
+        state[wf_overlaps_name] = wf_overlaps * signs[:, np.newaxis, :]
+        state[gauge_signs_adb_name] = signs
     return state, parameters
 
 
