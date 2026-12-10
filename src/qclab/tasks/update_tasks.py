@@ -2420,6 +2420,8 @@ def update_adb_connection(
     ----------------------
     sim.settings.dt_update: float
         Update time step.
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
     sim.algorithm.settings.use_wf_overlaps_for_adb_connection: bool, default: False
         If True, uses a finite difference formula to construct the adiabatic connection
         from wavefunction overlaps. If False, uses the derivative coupling tensor.
@@ -2439,8 +2441,9 @@ def update_adb_connection(
         Quantum-classical force.
     state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128 (optional)
         Derivative coupling tensor.
-    state[wf_overlaps_name]: ndarray of shape (B, N, N), dtype=float64 (optional)
-        Wavefunction overlaps in the tracked gauge.
+    state[wf_overlaps_name]: ndarray of shape (B, M, M), dtype=float64 (optional)
+        Wavefunction overlaps in the tracked gauge, of which the first N states are
+        used.
     state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64 (optional)
         Adiabatic gauge signs, applied to a newly calculated derivative coupling tensor.
 
@@ -2464,7 +2467,8 @@ def update_adb_connection(
     )
 
     if wf_overlaps_name in state.keys() and use_wf_overlaps:
-        A = state[wf_overlaps_name]
+        num_quantum_states = sim.model.constants.num_quantum_states
+        A = state[wf_overlaps_name][:, :num_quantum_states, :num_quantum_states]
         state[adb_connection_name] = (1 / (2 * sim.settings.dt_update)) * (
             A - np.transpose(A, axes=(0, 2, 1))
         )
