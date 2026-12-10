@@ -2367,8 +2367,8 @@ def update_adb_connection(
     quantum_classical_force_name: str = "quantum_classical_force",
     derivative_coupling_dzc_name: str = "derivative_coupling_dzc",
     wf_overlaps_name: str = "aip_wf_overlaps",
-    gauge_signs_adb_name: str = "gauge_signs_adb",
     update_derivative_coupling: bool = False,
+    gauge_signs_adb_name: str = "gauge_signs_adb",
 ):
     """
     Updates the adiabatic connection matrix.
@@ -2410,11 +2410,11 @@ def update_adb_connection(
         Name of the derivative coupling tensor in the State object.
     wf_overlaps_name:
         Name of the wavefunction overlaps in the State object.
-    gauge_signs_adb_name:
-        Name of the adiabatic gauge signs in the State object.
     update_derivative_coupling:
         If True, recalculates the derivative coupling tensor when the adiabatic
         connection follows from it.
+    gauge_signs_adb_name:
+        Name of the adiabatic gauge signs in the State object.
 
     Constants and Settings
     ----------------------
