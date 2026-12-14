@@ -12,7 +12,7 @@ Algorithm objects define the transient quantities of an algorithm in the State o
 
 Algorithms in QC Lab are tailored to Model objects defined in adiabatic or diabatic bases (see :ref:`Models <model>`) in order to optimize their
 performance. Such tailoring breaks the compatibility between an algorithm implemented assuming a diabatic basis and those Model objects implemented without
-such a basis (and vice versa). As an example, the ``FewestSwitchesSurfaceHoppingAbInitio`` and ``MeanFieldAbInitio`` Algorithm objects can only be used with Model objects defined
+such a basis (and vice versa). As an example, the *ab initio* Algorithms (see the examples below) can only be used with Model objects defined
 in an adiabatic basis. *Ab initio* Models can only be used with *ab initio* Algorithms, and vice versa. In most cases, model problems are defined in a diabatic basis and so we tailor the present adiabatic algorithms towards *ab initio* simulations
 which are the most common use case for an adiabatic basis.
 
@@ -125,10 +125,10 @@ After instantiating an Algorithm object, users can populate its Recipes by assig
 Each Recipe is executed by the method ``algorithm.execute_recipe``. The initialization Recipe is executed once at the beginning of the simulation, the update Recipe is executed at each update time step of the simulation, and the collect Recipe is executed at each collect time step to gather and process results.
 
 
-Mean Field Example
+Mean-Field Example
 -------------------------------
 
-As an example of a complete algorithm we include the source code for the mean-field algorithm below. This algorithm is defined in the ``qclab.algorithms.MeanField`` module and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+As an example of a complete algorithm we include the source code for the mean-field algorithm below. This algorithm is defined in the module ``qclab.algorithms.mean_field`` (class ``MeanField``) and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
 
 .. list-table:: Mean-field collected observables
    :header-rows: 1
@@ -158,7 +158,7 @@ As an example of a complete algorithm we include the source code for the mean-fi
 Surface Hopping Example
 -------------------------------
 
-As an additional example of a complete algorithm we include the source code for the fewest-switches surface hopping algorithm below. This algorithm is defined in the ``qclab.algorithms.FewestSwitchesSurfaceHopping`` module and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+As an additional example of a complete algorithm we include the source code for the fewest-switches surface hopping (FSSH) algorithm below. This algorithm is defined in the module ``qclab.algorithms.fewest_switches_surface_hopping`` (class ``FewestSwitchesSurfaceHopping``) and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
 
 .. list-table:: FSSH collected observables
    :header-rows: 1
@@ -189,7 +189,7 @@ As an additional example of a complete algorithm we include the source code for 
 Multi-State Mapping Approach to Surface Hopping Example
 -------------------------------------------------------
 
-The multi-state mapping approach to surface hopping (MSMASH) of Runeson and Manolopoulos (J. Chem. Phys. **159**, 094115, 2023) is defined in the ``qclab.algorithms.MultiStateMappingApproachToSurfaceHopping`` module.
+The multi-state mapping approach to surface hopping (MSMASH) of Runeson and Manolopoulos (J. Chem. Phys. **159**, 094115, 2023) is defined in the module ``qclab.algorithms.multi_state_mapping_approach_to_surface_hopping`` (class ``MultiStateMappingApproachToSurfaceHopping``).
 The diabatic wavefunction is sampled from the focused spin-mapping ensemble, the classical coordinates are propagated on the adiabatic surface with the largest population, and hops occur deterministically when that surface changes.
 The focused ensemble used to sample the diabatic wavefunction is constructed in the diabatic basis of the Model, so the same system defined in a different diabatic basis generally yields different dynamics.
 Each crossing is located by bisection and resolved by an energy-conserving rescaling of the physical momentum, or by a reversal of the physical momentum if the hop is frustrated.
@@ -236,7 +236,7 @@ Portions of this implementation are derived from `multimash <https://github.com/
 Landau–Zener Surface Hopping Example
 ------------------------------------
 
-We also include the source code for the Landau–Zener surface hopping algorithm below. This algorithm is defined in the ``qclab.algorithms.LandauZenerSurfaceHopping`` module and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+We also include the source code for the Landau–Zener surface hopping (LZSH) algorithm below. This algorithm is defined in the module ``qclab.algorithms.landau_zener_surface_hopping`` (class ``LandauZenerSurfaceHopping``) and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
 
 .. list-table:: LZSH collected observables
    :header-rows: 1
@@ -262,14 +262,45 @@ We also include the source code for the Landau–Zener surface hopping algorithm
       :linenos:
       :pyobject: LandauZenerSurfaceHopping
 
+.. _ab_initio_mf_source:
+
+Ab Initio Mean-Field Example
+----------------------------
+As an example of an Algorithm customized to Model objects defined in an adiabatic basis for compatibility with *ab initio* calculations, here we include the source code for the *ab initio*
+mean-field (Ehrenfest) algorithm implemented in the module ``qclab.algorithms.mean_field`` (class ``MeanFieldAbInitio``).
+
+.. list-table:: *Ab initio* mean-field collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system.
+   * - ``classical_energy``
+     - The classical energy of the system.
+   * - ``dm_adb``
+     - The adiabatic density matrix of the quantum subsystem.
+   * - ``t``
+     - The time points of the simulation.
+
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/mean_field.py
+      :language: python
+      :linenos:
+      :pyobject: MeanFieldAbInitio
+
 .. _ab_initio_fssh_source:
 
 Ab Initio Surface Hopping Example
 ---------------------------------
-As an example of an Algorithm customized to Model objects defined in an adiabatic basis for compatibility with *ab initio* calculations, here we include the source code for the *ab initio*
-fewest-switches surface hopping algorithm implemented in the module ``qclab.algorithms.fewest_switches_surface_hopping`` (class ``FewestSwitchesSurfaceHoppingAbInitio``).
+We also include the source code for the *ab initio* fewest-switches surface hopping algorithm implemented in the module ``qclab.algorithms.fewest_switches_surface_hopping``
+(class ``FewestSwitchesSurfaceHoppingAbInitio``).
 
-.. list-table:: Ab initio FSSH collected observables
+.. list-table:: *Ab initio* FSSH collected observables
    :header-rows: 1
    :widths: 25 75
 
@@ -292,3 +323,37 @@ fewest-switches surface hopping algorithm implemented in the module ``qclab.algo
       :language: python
       :linenos:
       :pyobject: FewestSwitchesSurfaceHoppingAbInitio
+
+.. _ab_initio_lzsh_source:
+
+Ab Initio Landau–Zener Surface Hopping Example
+----------------------------------------------
+We also include the source code for the *ab initio* Landau–Zener surface hopping algorithm implemented in the module ``qclab.algorithms.landau_zener_surface_hopping``
+(class ``LandauZenerSurfaceHoppingAbInitio``). Hops use only the Landau–Zener probabilities, which follow from the adiabatic energies, so derivative couplings are
+calculated only before the dynamics start, to initialize the adiabatic connection; during the dynamics, the adiabatic connection follows from wavefunction overlaps (the default).
+The adiabatic wavefunction ``wf_adb`` is propagated as in *ab initio* fewest-switches surface hopping and gives the coherences of ``dm_adb``. The multi-state target selection rule is set by the ``target_selection`` keyword argument of ``update_hop_prob_lzsh`` in the update Recipe
+(default ``"maximum_curvature"``).
+
+.. list-table:: *Ab initio* LZSH collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system.
+   * - ``classical_energy``
+     - The classical energy of the system.
+   * - ``dm_adb``
+     - The adiabatic density matrix of the quantum subsystem.
+   * - ``t``
+     - The time points of the simulation.
+
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/landau_zener_surface_hopping.py
+      :language: python
+      :linenos:
+      :pyobject: LandauZenerSurfaceHoppingAbInitio

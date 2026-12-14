@@ -12,4 +12,5 @@ from qclab.algorithms.multi_state_mapping_approach_to_surface_hopping import (
 )
 from qclab.algorithms.landau_zener_surface_hopping import (
     LandauZenerSurfaceHopping,
+    LandauZenerSurfaceHoppingAbInitio,
 )

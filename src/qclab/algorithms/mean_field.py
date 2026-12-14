@@ -1,5 +1,5 @@
 """
-This module contains the MeanField algorithm class.
+This module contains the MeanField and MeanFieldAbInitio algorithm classes.
 """
 
 from functools import partial
@@ -158,9 +158,9 @@ class MeanFieldAbInitio(Algorithm):
                 },
             },
         ),
+        tasks.update_wf_overlaps_gauge,
         tasks.update_derivative_coupling_dzc,
         tasks.update_derivative_coupling_dzc_gauge,
-        tasks.update_wf_overlaps_gauge,
         partial(tasks.update_adb_connection, update_derivative_coupling=False),
         tasks.update_h_q_tot,
         partial(

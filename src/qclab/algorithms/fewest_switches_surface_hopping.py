@@ -1,5 +1,6 @@
 """
-This module contains the FewestSwitchesSurfaceHopping algorithm class.
+This module contains the FewestSwitchesSurfaceHopping and
+FewestSwitchesSurfaceHoppingAbInitio algorithm classes.
 """
 
 from functools import partial
@@ -179,6 +180,8 @@ class FewestSwitchesSurfaceHoppingAbInitio(Algorithm):
             eigvecs_name="eigvecs",
         ),
         tasks.update_act_surf_wf,
+        # The first update time step needs the force on the active surface.
+        partial(tasks.update_quantum_classical_force, wf_db_name="act_surf_wf"),
         tasks.update_quantum_energy_act_surf,
         tasks.update_classical_energy_fssh,
     ]
@@ -228,7 +231,7 @@ class FewestSwitchesSurfaceHoppingAbInitio(Algorithm):
                 },
             },
         ),
-        # tasks.update_adb_connection,
+        tasks.update_wf_overlaps_gauge,
         partial(tasks.update_adb_connection, update_derivative_coupling=True),
         tasks.update_h_q_tot,
         partial(
