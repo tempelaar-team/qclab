@@ -1137,6 +1137,26 @@ def calc_alpha_n_mash(num_states):
     return (num_states - 1) / (harmonic_number - 1)
 
 
+def calc_gamma_w(num_states):
+    """
+    Zero-point energy parameter of the W representation,
+
+    .. math::
+        \\gamma_{\\mathrm{W}} = \\frac{2}{N}\\left(\\sqrt{N+1} - 1\\right).
+
+    Parameters
+    ----------
+    num_states : int
+        Number of quantum states N.
+
+    Returns
+    -------
+    gamma_w : float
+        Zero-point energy parameter :math:`\\gamma_{\\mathrm{W}}`.
+    """
+    return (2 / num_states) * (np.sqrt(num_states + 1) - 1)
+
+
 def slice_parameters(parameters: dict, inds, batch_size: int):
     """
     Slice the per-trajectory entries of ``parameters`` to ``inds``, passing all other
@@ -1350,6 +1370,77 @@ def sample_wf_db_focused_msmash(num_states, wf_db, seeds):
         sampled_wf_db[traj_ind] = (np.cos(phase) + 1j * np.sin(phase)) * np.sqrt(
             sq_magnitudes
         )
+    return sampled_wf_db
+
+
+def sample_wf_db_focused(wf_db, seeds, sq_magnitude_focused, sq_magnitude_other):
+    """
+    Focused sampling on the supplied diabatic wavefunction of each trajectory.
+
+    The supplied wavefunction :math:`\\psi` is normalized first. In a basis that
+    contains :math:`\\psi` as its basis vector :math:`e_{\\zeta'}`, with
+    :math:`\\zeta'` the largest-population component of :math:`\\psi`, the focused
+    component gets the squared magnitude ``sq_magnitude_focused`` and every other
+    component ``sq_magnitude_other``; each component gets a uniform random phase
+    drawn from the trajectory's seed. The sample is then transformed to the
+    diabatic basis with the Householder reflection that maps :math:`e_{\\zeta'}`
+    onto :math:`\\psi` (up to a global phase) and leaves every vector orthogonal
+    to both unchanged, so the other basis vectors stay as close as possible to the
+    diabatic basis. If :math:`\\psi` is a diabatic basis state, no transformation
+    is applied.
+
+    Focused sampling depends on the basis: for N > 2, the result for a
+    superposition depends on the choice of the other basis vectors, here those
+    closest to the diabatic basis.
+
+    Parameters
+    ----------
+    wf_db : ndarray of shape (B, N), dtype=complex128
+        Supplied diabatic wavefunction of each trajectory.
+    seeds : ndarray of shape (B,), dtype=int
+        Per-trajectory random seeds.
+    sq_magnitude_focused : float
+        Squared magnitude of the focused component.
+    sq_magnitude_other : float
+        Squared magnitude of the other components.
+
+    Returns
+    -------
+    sampled_wf_db : ndarray of shape (B, N), dtype=complex128
+        Sampled focused diabatic wavefunction.
+
+    Notes
+    -----
+    * B = number of trajectories
+    * N = number of quantum states
+    """
+    wf_db = np.asarray(wf_db)
+    num_states = wf_db.shape[-1]
+    wf_db = wf_db.reshape(-1, num_states)
+    wf_db = wf_db / np.linalg.norm(wf_db, axis=-1, keepdims=True)
+    sampled_wf_db = np.empty((len(seeds), num_states), dtype=complex)
+    for traj_ind, seed in enumerate(seeds):
+        focused_ind = int(np.argmax(np.abs(wf_db[traj_ind]) ** 2))
+        sq_magnitudes = np.full(num_states, sq_magnitude_other)
+        sq_magnitudes[focused_ind] = sq_magnitude_focused
+        rng = np.random.default_rng(int(seed))
+        phase = rng.uniform(0.0, 2.0 * np.pi, num_states)
+        sampled_focused = (np.cos(phase) + 1j * np.sin(phase)) * np.sqrt(sq_magnitudes)
+        if np.count_nonzero(wf_db[traj_ind]) == 1:
+            # A diabatic basis state needs no transformation.
+            sampled_wf_db[traj_ind] = sampled_focused
+        else:
+            # Householder reflection mapping e_zeta' onto psi, with the phase of
+            # psi chosen so that its focused component is real and positive.
+            wf_phased = wf_db[traj_ind] * np.exp(
+                -1j * np.angle(wf_db[traj_ind, focused_ind])
+            )
+            reflection_vec = -wf_phased
+            reflection_vec[focused_ind] += 1.0
+            sampled_wf_db[traj_ind] = sampled_focused - 2.0 * reflection_vec * (
+                np.vdot(reflection_vec, sampled_focused)
+                / np.vdot(reflection_vec, reflection_vec)
+            )
     return sampled_wf_db
 
 

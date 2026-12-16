@@ -14,3 +14,6 @@ from qclab.algorithms.landau_zener_surface_hopping import (
     LandauZenerSurfaceHopping,
     LandauZenerSurfaceHoppingAbInitio,
 )
+from qclab.algorithms.spin_mapping_linearized_semiclassical import (
+    SpinMappingLinearizedSemiclassical,
+)

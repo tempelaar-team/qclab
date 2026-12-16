@@ -22,6 +22,7 @@ from qclab.algorithms import (
     FewestSwitchesSurfaceHopping,
     MultiStateMappingApproachToSurfaceHopping,
     LandauZenerSurfaceHopping,
+    SpinMappingLinearizedSemiclassical,
 )
 from qclab.dynamics import serial_driver, parallel_driver_multiprocessing
 
@@ -79,6 +80,7 @@ def test_output_serial():
             FewestSwitchesSurfaceHopping,
             MultiStateMappingApproachToSurfaceHopping,
             LandauZenerSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
         ]:
             if (
                 algorithm_class is MultiStateMappingApproachToSurfaceHopping
@@ -138,6 +140,7 @@ def test_output_multiprocessing():
             FewestSwitchesSurfaceHopping,
             MultiStateMappingApproachToSurfaceHopping,
             LandauZenerSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
         ]:
             if (
                 algorithm_class is MultiStateMappingApproachToSurfaceHopping
@@ -197,6 +200,7 @@ def test_output_different_h():
             MeanField,
             FewestSwitchesSurfaceHopping,
             LandauZenerSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
         ]:
             if (
                 algorithm_class is LandauZenerSurfaceHopping
@@ -366,7 +370,11 @@ def test_dh_qc_dzc_finite_differences():
         TullyProblemTwo,
         TullyProblemThree,
     ]:
-        for algorithm_class in [MeanField, FewestSwitchesSurfaceHopping]:
+        for algorithm_class in [
+            MeanField,
+            FewestSwitchesSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
+        ]:
             print(f"Testing {model_class.__name__} with {algorithm_class.__name__}")
 
             sim = Simulation(model_sim_settings[model_class.__name__])

@@ -2263,6 +2263,50 @@ def update_quantum_energy_act_surf(
     return state, parameters
 
 
+def update_quantum_energy_dm(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_name: str = "dm_db",
+    h_q_tot_name: str = "h_q_tot",
+    quantum_energy_name: str = "quantum_energy",
+):
+    """
+    Updates the quantum energy w.r.t. the density matrix.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+    h_q_tot_name:
+        Name of the total Hamiltonian of the quantum subsystem in the State object.
+        (``h_q + h_qc``)
+    quantum_energy_name:
+        Name under which to store the quantum energy in the State object.
+
+    Reads
+    -----
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix elements in the diabatic basis.
+    state[h_q_tot_name]: ndarray of shape (B, N, N), dtype=complex128
+        Total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[quantum_energy_name]: ndarray of shape (B,) dtype=float64
+        Quantum energy in each trajectory.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state[quantum_energy_name] = np.real(
+        np.einsum("tij,tji->t", state[dm_db_name], state[h_q_tot_name])
+    )
+    return state, parameters
+
+
 def update_dm_db_fssh(
     sim: Simulation,
     state: dict,
@@ -3835,4 +3879,196 @@ def update_dm_db_msmash(
         (1.0 - alpha_n) / num_quantum_states
     )
     state[dm_db_name] = alpha_n * outer + identity_offset
+    return state, parameters
+
+
+def update_wf_db_force_spin_lsc(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    wf_db_force_name: str = "wf_db_force_spin_lsc",
+):
+    """
+    Updates the wavefunction that weights the quantum–classical force.
+
+    In spin-LSC, the force wavefunction is :math:`\\psi = (N+1)^{1/4} c`, with
+    :math:`c` the diabatic wavefunction, so that
+
+    .. math::
+        \\langle\\psi|\\frac{\\partial \\hat{H}_{\\mathrm{q-c}}}{\\partial z_{\\xi}^{*}}
+        |\\psi\\rangle = \\sqrt{N+1}\\,
+        \\langle c|\\frac{\\partial \\hat{H}_{\\mathrm{q-c}}}{\\partial z_{\\xi}^{*}}|c\\rangle.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name of the diabatic wavefunction in the State object.
+    wf_db_force_name:
+        Name under which to store the force wavefunction in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Wavefunction coefficients in the diabatic basis.
+
+    Writes
+    ------
+    state[wf_db_force_name]: ndarray of shape (B, N), dtype=complex128
+        Scaled wavefunction for the quantum–classical force.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    num_states = sim.model.constants.num_quantum_states
+    state[wf_db_force_name] = state[wf_db_name] * (num_states + 1) ** 0.25
+    return state, parameters
+
+
+def add_zero_point_force_spin_lsc(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dh_qc_dzc_name: str = "dh_qc_dzc",
+    quantum_classical_force_name: str = "quantum_classical_force",
+    zero_point_force_name: str = "zero_point_force_spin_lsc",
+):
+    """
+    Adds the spin-LSC zero-point correction to the quantum–classical force.
+
+    In spin-LSC, the correction is
+
+    .. math::
+        -\\frac{\\gamma_{\\mathrm{W}}}{2}\\,\\mathrm{Tr}\\,
+        \\frac{\\partial \\hat{H}_{\\mathrm{q-c}}}{\\partial z_{\\xi}^{*}},
+
+    with :math:`\\gamma_{\\mathrm{W}}` the zero-point energy parameter (see
+    ``functions.calc_gamma_w``).
+
+    Optional Keyword Arguments
+    --------------------------
+    dh_qc_dzc_name:
+        Name of the gradient of the quantum–classical interaction Hamiltonian in the
+        State object.
+    quantum_classical_force_name:
+        Name of the quantum–classical force in the State object.
+    zero_point_force_name:
+        Name under which to store the zero-point correction in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+    sim.model.constants.num_classical_coordinates: int
+        Number of classical coordinates C.
+    sim.model.update_dh_qc_dzc: bool
+        If ``False``, the gradient of the quantum–classical interaction Hamiltonian
+        does not change, so the stored correction is reused.
+
+    Reads
+    -----
+    state[dh_qc_dzc_name]: tuple
+        Gradient of the quantum–classical interaction Hamiltonian in sparse format.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force.
+    state[zero_point_force_name]: ndarray of shape (B, C), dtype=complex128
+        Stored zero-point correction, with a positive sign (reused if
+        ``sim.model.update_dh_qc_dzc`` is ``False``).
+
+    Writes
+    ------
+    state[zero_point_force_name]: ndarray of shape (B, C), dtype=complex128
+        Zero-point correction with a positive sign, :math:`\\gamma_{\\mathrm{W}}/2`
+        times the trace of the gradient, which is subtracted from the
+        quantum–classical force.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force including the zero-point correction.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * A new array is written because ``update_quantum_classical_force`` stores
+      the same array under its ``_base`` name.
+    """
+    if zero_point_force_name not in state or sim.model.update_dh_qc_dzc:
+        num_states = sim.model.constants.num_quantum_states
+        gamma_w = functions.calc_gamma_w(num_states)
+        inds, mels, _ = state[dh_qc_dzc_name]
+        diag_mask = inds[2] == inds[3]
+        trace = np.zeros(
+            (sim.settings.batch_size, sim.model.constants.num_classical_coordinates),
+            dtype=complex,
+        )
+        np.add.at(trace, (inds[0][diag_mask], inds[1][diag_mask]), mels[diag_mask])
+        state[zero_point_force_name] = 0.5 * gamma_w * trace
+    # Write a new array: update_quantum_classical_force stores the same array under
+    # its _base name, which must not be modified.
+    state[quantum_classical_force_name] = (
+        state[quantum_classical_force_name] - state[zero_point_force_name]
+    )
+    return state, parameters
+
+
+def update_dm_db_spin_lsc(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    dm_db_name: str = "dm_db",
+):
+    """
+    Updates the diabatic density matrix with the W-representation estimator.
+
+    .. math::
+        \\rho = \\sqrt{N+1}\\, c\\, c^{\\dagger} - \\tfrac{\\gamma_{\\mathrm{W}}}{2} I,
+
+    with :math:`c` the diabatic wavefunction, :math:`\\gamma_{\\mathrm{W}}` the
+    zero-point energy parameter (see ``functions.calc_gamma_w``) and :math:`I` the
+    identity.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name of the diabatic wavefunction in the State object.
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Wavefunction coefficients in the diabatic basis.
+
+    Writes
+    ------
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix elements in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    num_states = sim.model.constants.num_quantum_states
+    # Compose the outer product |c><c| from the shared update_dm_db_wf, then apply
+    # the spin-LSC affine map: scale by sqrt(N+1) and subtract the identity shift.
+    state, parameters = update_dm_db_wf(
+        sim, state, parameters, wf_db_name=wf_db_name, dm_db_name=dm_db_name
+    )
+    state[dm_db_name] = (
+        np.sqrt(num_states + 1) * state[dm_db_name]
+        - 0.5 * functions.calc_gamma_w(num_states) * np.identity(num_states)[np.newaxis]
+    )
     return state, parameters
