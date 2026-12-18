@@ -783,6 +783,113 @@ def initialize_act_surf_msmash(
     return state, parameters
 
 
+def initialize_sq_magnitudes_focused_spin_lsc(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    sq_magnitude_focused_name: str = "sq_magnitude_focused",
+    sq_magnitude_other_name: str = "sq_magnitude_other",
+):
+    """
+    Initializes the squared magnitudes of the spin-LSC focused sampling.
+
+    .. math::
+        |c_{\\zeta'}|^2 = \\frac{2 + \\gamma_{\\mathrm{W}}}{2\\sqrt{N+1}}, \\qquad
+        |c_{\\zeta}|^2 = \\frac{\\gamma_{\\mathrm{W}}}{2\\sqrt{N+1}}\\ \\ (\\zeta \\neq \\zeta'),
+
+    with :math:`c` the wavefunction in the basis in which the sample is focused (see
+    ``functions.sample_wf_db_focused``), :math:`\\zeta'` its focused component and
+    :math:`\\gamma_{\\mathrm{W}}` the zero-point energy parameter (see
+    ``functions.calc_gamma_w``), so that the W-representation population estimator
+    gives exactly 1 for the focused state and 0 for the others.
+
+    Optional Keyword Arguments
+    --------------------------
+    sq_magnitude_focused_name:
+        Name under which to store the squared magnitude of the focused component in
+        the State object.
+    sq_magnitude_other_name:
+        Name under which to store the squared magnitude of the other components in
+        the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Writes
+    ------
+    state[sq_magnitude_focused_name]: float
+        Squared magnitude of the focused component.
+    state[sq_magnitude_other_name]: float
+        Squared magnitude of the other components.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    gamma_w = functions.calc_gamma_w(num_states)
+    state[sq_magnitude_focused_name] = (2.0 + gamma_w) / (2.0 * np.sqrt(num_states + 1))
+    state[sq_magnitude_other_name] = gamma_w / (2.0 * np.sqrt(num_states + 1))
+    return state, parameters
+
+
+def initialize_wf_db_focused(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    seed_name: str = "seed",
+    sq_magnitude_focused_name: str = "sq_magnitude_focused",
+    sq_magnitude_other_name: str = "sq_magnitude_other",
+):
+    """
+    Samples the focused diabatic wavefunction of each trajectory.
+
+    The draw is written back to ``state[wf_db_name]``; see
+    ``functions.sample_wf_db_focused``.
+
+    The squared magnitudes are set by the Algorithm, through a Task that writes them
+    to the State object before this one.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name of the diabatic wavefunction in the State object.
+    seed_name:
+        Name of the per-trajectory random seeds in the State object.
+    sq_magnitude_focused_name:
+        Name of the squared magnitude of the focused component in the State object.
+    sq_magnitude_other_name:
+        Name of the squared magnitude of the other components in the State object.
+
+    Reads
+    -----
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Supplied initial diabatic wavefunction.
+    state[seed_name]: ndarray of shape (B,), dtype=int
+        Per-trajectory random seeds.
+    state[sq_magnitude_focused_name]: float
+        Squared magnitude of the focused component.
+    state[sq_magnitude_other_name]: float
+        Squared magnitude of the other components.
+
+    Writes
+    ------
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Sampled focused diabatic wavefunction.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state[wf_db_name] = functions.sample_wf_db_focused(
+        state[wf_db_name],
+        state[seed_name],
+        state[sq_magnitude_focused_name],
+        state[sq_magnitude_other_name],
+    )
+    return state, parameters
+
+
 def initialize_z_probe(
     sim: Simulation,
     state: dict,

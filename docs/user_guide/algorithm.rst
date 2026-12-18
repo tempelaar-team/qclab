@@ -262,6 +262,40 @@ We also include the source code for the Landau–Zener surface hopping (LZSH) al
       :linenos:
       :pyobject: LandauZenerSurfaceHopping
 
+.. _spin_lsc_source:
+
+Spin-Mapping Linearized Semiclassical Example
+---------------------------------------------
+
+The spin-mapping linearized semiclassical (spin-LSC) algorithm of Runeson and Richardson (J. Chem. Phys. **152**, 084110, 2020) is defined in the module ``qclab.algorithms.spin_mapping_linearized_semiclassical`` (class ``SpinMappingLinearizedSemiclassical``) and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+The diabatic wavefunction is sampled from focused initial conditions in the W representation, and the classical coordinates are propagated with the corresponding force, which includes a zero-point energy correction.
+The focused initial conditions are constructed in the diabatic basis of the Model, so for more than two states and an initial superposition, the same system defined in a different diabatic basis generally yields different dynamics.
+
+.. list-table:: Spin-LSC collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system, from the W-representation density matrix.
+   * - ``classical_energy``
+     - The classical energy of the system.
+   * - ``dm_db``
+     - The diabatic density matrix from the W-representation population and coherence estimators.
+   * - ``t``
+     - The time points of the simulation.
+
+This implementation was developed and validated with reference to `SQD <https://github.com/mandalgrouptamu/SQD>`_, used with permission from Arkajit Mandal.
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/spin_mapping_linearized_semiclassical.py
+      :language: python
+      :linenos:
+      :pyobject: SpinMappingLinearizedSemiclassical
+
 .. _ab_initio_mf_source:
 
 Ab Initio Mean-Field Example
