@@ -26,7 +26,7 @@ The following algorithms are implemented making use of the complex-classical coo
 
 * Mean-field (Ehrenfest) dynamics [2]
 * Fewest-switches surface hopping (FSSH) dynamics [3]
-* MultiState Mapping Approach to Surface Hopping (MSMASH) dynamics [9]
+* Multi-state mapping approach to surface hopping (MSMASH) dynamics [9]
 * Landau–Zener surface hopping (LZSH) dynamics [10, 11]
 * Spin-mapping linearized semiclassical (spin-LSC) dynamics [12]
 * Ab Initio Mean-Field dynamics
