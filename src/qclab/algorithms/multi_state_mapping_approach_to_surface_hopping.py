@@ -48,7 +48,9 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
         ),
         tasks.initialize_physical_z_conj_matrix,
         # End physical z-conjugation matrix.
-        tasks.initialize_wf_db_msmash,
+        tasks.initialize_sq_magnitudes_focused_msmash,
+        tasks.initialize_dm_db_coefficients_msmash,
+        tasks.initialize_wf_db_focused,
         tasks.update_h_q_tot,
         partial(
             tasks.diagonalize_matrix,
@@ -63,7 +65,7 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
             output_eigvecs_name="eigvecs",
         ),
         partial(tasks.copy_in_state, copy_name="eigvecs_previous", orig_name="eigvecs"),
-        tasks.initialize_act_surf_msmash,
+        tasks.initialize_act_surf_ind_msmash,
         tasks.update_act_surf_wf,
         tasks.initialize_norm_factor,
     ]
@@ -137,7 +139,11 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
 
     collect_recipe = [
         tasks.update_t,
-        tasks.update_dm_db_msmash,
+        tasks.update_dm_db_wf_affine,
+        partial(tasks.update_quantum_energy_wf, wf_db_name="act_surf_wf"),
+        tasks.update_classical_energy,
         tasks.collect_t,
         tasks.collect_dm_db,
+        tasks.collect_classical_energy,
+        tasks.collect_quantum_energy,
     ]

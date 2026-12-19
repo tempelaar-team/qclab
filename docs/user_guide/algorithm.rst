@@ -191,7 +191,7 @@ Multi-State Mapping Approach to Surface Hopping Example
 
 The multi-state mapping approach to surface hopping (MSMASH) of Runeson and Manolopoulos (J. Chem. Phys. **159**, 094115, 2023) is defined in the module ``qclab.algorithms.multi_state_mapping_approach_to_surface_hopping`` (class ``MultiStateMappingApproachToSurfaceHopping``).
 The diabatic wavefunction is sampled from the focused spin-mapping ensemble, the classical coordinates are propagated on the adiabatic surface with the largest population, and hops occur deterministically when that surface changes.
-The focused ensemble used to sample the diabatic wavefunction is constructed in the diabatic basis of the Model, so the same system defined in a different diabatic basis generally yields different dynamics.
+The focused ensemble used to sample the diabatic wavefunction is constructed in the diabatic basis of the Model, so for more than two states and an initial superposition, the same system defined in a different diabatic basis generally yields different dynamics.
 Each crossing is located by bisection and resolved by an energy-conserving rescaling of the physical momentum, or by a reversal of the physical momentum if the hop is frustrated.
 Up to 10 crossings are resolved per update time step, and each crossing time is located with 10 bisection iterations, matching the multimash reference implementation.
 
@@ -214,12 +214,14 @@ Up to 10 crossings are resolved per update time step, and each crossing time is 
 
    * - Key
      - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system, the energy of the active adiabatic surface.
+   * - ``classical_energy``
+     - The classical energy of the system.
    * - ``dm_db``
      - The diabatic density matrix from the MASH population and coherence estimators.
    * - ``t``
      - The time points of the simulation.
-
-The default initial sampling takes the populated state to be the largest-population component of the supplied initial diabatic wavefunction. Models whose populated initial state is not the largest-population component should provide the ``sample_wf_db_msmash`` Ingredient (see :ref:`Ingredients <ingredient>`).
 
 Portions of this implementation are derived from `multimash <https://github.com/jruneson/multimash>`_, Copyright (c) 2023 Johan Runeson, used under the MIT License; the license text is distributed with QC Lab as ``src/qclab/algorithms/licenses/multimash_LICENSE``.
 

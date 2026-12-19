@@ -83,12 +83,6 @@ def test_output_serial():
             SpinMappingLinearizedSemiclassical,
         ]:
             if (
-                algorithm_class is MultiStateMappingApproachToSurfaceHopping
-                and model_class is HolsteinLatticeReciprocalSpace
-            ):
-                # The default MSMASH sampling assumes a site (real-space) diabatic basis.
-                continue
-            if (
                 algorithm_class is LandauZenerSurfaceHopping
                 and model_class is FMOComplex
             ):
@@ -142,12 +136,6 @@ def test_output_multiprocessing():
             LandauZenerSurfaceHopping,
             SpinMappingLinearizedSemiclassical,
         ]:
-            if (
-                algorithm_class is MultiStateMappingApproachToSurfaceHopping
-                and model_class is HolsteinLatticeReciprocalSpace
-            ):
-                # The default MSMASH sampling assumes a site (real-space) diabatic basis.
-                continue
             if (
                 algorithm_class is LandauZenerSurfaceHopping
                 and model_class is FMOComplex

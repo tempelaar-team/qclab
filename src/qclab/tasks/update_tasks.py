@@ -2001,6 +2001,68 @@ def update_dm_db_wf(
     return state, parameters
 
 
+def update_dm_db_wf_affine(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    dm_db_name: str = "dm_db",
+    dm_db_scale_name: str = "dm_db_scale",
+    dm_db_shift_name: str = "dm_db_shift",
+):
+    """
+    Updates the diabatic density matrix as an affine function of the outer product of
+    the wavefunction,
+
+    .. math::
+        \\rho_{\\zeta\\zeta'} = a\\, c_{\\zeta} c_{\\zeta'}^{*}
+            + b\\, \\delta_{\\zeta\\zeta'},
+
+    with :math:`c` the diabatic wavefunction and the scale :math:`a` and shift
+    :math:`b` set by the Algorithm, through a Task that writes them to the State object
+    before this one.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name of the diabatic wavefunction in the State object.
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+    dm_db_scale_name:
+        Name of the scale of the outer product in the State object.
+    dm_db_shift_name:
+        Name of the shift along the identity in the State object.
+
+    Reads
+    -----
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Wavefunction coefficients in the diabatic basis.
+    state[dm_db_scale_name]: float
+        Scale of the outer product.
+    state[dm_db_shift_name]: float
+        Shift along the identity.
+
+    Writes
+    ------
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix elements in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state, parameters = update_dm_db_wf(
+        sim, state, parameters, wf_db_name=wf_db_name, dm_db_name=dm_db_name
+    )
+    num_states = sim.model.constants.num_quantum_states
+    state[dm_db_name] = (
+        state[dm_db_scale_name] * state[dm_db_name]
+        + np.eye(num_states)[None, :, :] * state[dm_db_shift_name]
+    )
+    return state, parameters
+
+
 def update_classical_energy(
     sim: Simulation,
     state: dict,
@@ -3815,70 +3877,6 @@ def update_act_surf_hop_msmash(
         act_surf_ind_name=act_surf_ind_name,
         eigvecs_name=eigvecs_name,
     )
-    return state, parameters
-
-
-def update_dm_db_msmash(
-    sim: Simulation,
-    state: dict,
-    parameters: dict,
-    wf_db_name: str = "wf_db",
-    dm_db_name: str = "dm_db",
-):
-    """
-    Diabatic density matrix from the MASH estimator,
-
-    .. math::
-        \\rho_{\\zeta\\zeta'} = \\alpha_N\\, c_\\zeta c_{\\zeta'}^{*}
-            + \\delta_{\\zeta\\zeta'}\\,(1 - \\alpha_N) / N,
-
-    whose diagonal is the population estimator
-
-    .. math::
-        \\Phi_\\zeta = 1/N + \\alpha_N\\,(|c_\\zeta|^2 - 1/N),
-
-    with :math:`\\alpha_N = (N - 1) / (H_N - 1)`, :math:`H_N` the N-th harmonic number,
-    and :math:`c` the diabatic wavefunction.
-
-    Optional Keyword Arguments
-    --------------------------
-    wf_db_name:
-        Name of the diabatic wavefunction in the State object.
-    dm_db_name:
-        Name of the diabatic density matrix in the State object.
-
-    Constants and Settings
-    ----------------------
-    sim.model.constants.num_quantum_states:
-        Number of quantum states N.
-
-    Reads
-    -----
-    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
-        Diabatic wavefunction.
-
-    Writes
-    ------
-    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
-        Diabatic density matrix.
-
-    Notes
-    -----
-    * B = sim.settings.batch_size
-    * N = sim.model.constants.num_quantum_states
-    """
-    num_quantum_states = sim.model.constants.num_quantum_states
-    alpha_n = functions.calc_alpha_n_mash(num_quantum_states)
-    # Compose the outer product |c><c| from the shared update_dm_db_wf, then apply the
-    # MASH-specific affine map: scale by alpha_N and add the identity shift.
-    state, parameters = update_dm_db_wf(
-        sim, state, parameters, wf_db_name=wf_db_name, dm_db_name=dm_db_name
-    )
-    outer = state[dm_db_name]
-    identity_offset = np.eye(num_quantum_states)[None, :, :] * (
-        (1.0 - alpha_n) / num_quantum_states
-    )
-    state[dm_db_name] = alpha_n * outer + identity_offset
     return state, parameters
 
 
