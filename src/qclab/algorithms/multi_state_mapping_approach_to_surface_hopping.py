@@ -17,6 +17,12 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
     """
     Multi-state mapping approach to surface hopping (MSMASH) algorithm class.
 
+    Each trajectory starts focused on the initial ``wf_db`` (see
+    ``functions.sample_wf_db_focused``). For more than two states, focused sampling
+    on a superposition depends on the basis the Model is written in, so a Model in
+    another basis (for example the Holstein lattice in reciprocal space rather than
+    real space) generally gives different results.
+
     Reference publication:
 
     Runeson & Manolopoulos. J. Chem. Phys. 2023, 159 (9), 094115.

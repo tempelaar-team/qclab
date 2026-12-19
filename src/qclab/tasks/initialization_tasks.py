@@ -808,6 +808,50 @@ def initialize_sq_magnitudes_focused_msmash(
     return state, parameters
 
 
+def initialize_dm_db_coefficients_spin_lsc(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_scale_name: str = "dm_db_scale",
+    dm_db_shift_name: str = "dm_db_shift",
+):
+    """
+    Initializes the scale and shift of the W-representation density-matrix estimator
+    of spin-LSC,
+
+    .. math::
+        \\rho_{\\zeta\\zeta'} = \\sqrt{N+1}\\, c_{\\zeta} c_{\\zeta'}^{*}
+            - \\delta_{\\zeta\\zeta'}\\, \\gamma_{\\mathrm{W}} / 2,
+
+    with :math:`c` the diabatic wavefunction and :math:`\\gamma_{\\mathrm{W}}` the
+    zero-point energy parameter (see ``functions.calc_gamma_w``). The density matrix
+    itself is formed by ``update_dm_db_wf_affine``.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_scale_name:
+        Name under which to store the scale of the outer product in the State object.
+    dm_db_shift_name:
+        Name under which to store the shift along the identity in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Writes
+    ------
+    state[dm_db_scale_name]: float
+        Scale of the outer product, :math:`\\sqrt{N+1}`.
+    state[dm_db_shift_name]: float
+        Shift along the identity, :math:`-\\gamma_{\\mathrm{W}} / 2`.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    state[dm_db_scale_name] = np.sqrt(num_states + 1)
+    state[dm_db_shift_name] = -0.5 * functions.calc_gamma_w(num_states)
+    return state, parameters
+
+
 def initialize_sq_magnitudes_focused_spin_lsc(
     sim: Simulation,
     state: dict,

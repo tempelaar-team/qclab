@@ -2033,6 +2033,11 @@ def update_dm_db_wf_affine(
     dm_db_shift_name:
         Name of the shift along the identity in the State object.
 
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
     Reads
     -----
     state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
@@ -4011,62 +4016,5 @@ def add_zero_point_force_spin_lsc(
     # its _base name, which must not be modified.
     state[quantum_classical_force_name] = (
         state[quantum_classical_force_name] - state[zero_point_force_name]
-    )
-    return state, parameters
-
-
-def update_dm_db_spin_lsc(
-    sim: Simulation,
-    state: dict,
-    parameters: dict,
-    wf_db_name: str = "wf_db",
-    dm_db_name: str = "dm_db",
-):
-    """
-    Updates the diabatic density matrix with the W-representation estimator.
-
-    .. math::
-        \\rho = \\sqrt{N+1}\\, c\\, c^{\\dagger} - \\tfrac{\\gamma_{\\mathrm{W}}}{2} I,
-
-    with :math:`c` the diabatic wavefunction, :math:`\\gamma_{\\mathrm{W}}` the
-    zero-point energy parameter (see ``functions.calc_gamma_w``) and :math:`I` the
-    identity.
-
-    Optional Keyword Arguments
-    --------------------------
-    wf_db_name:
-        Name of the diabatic wavefunction in the State object.
-    dm_db_name:
-        Name of the diabatic density matrix in the State object.
-
-    Constants and Settings
-    ----------------------
-    sim.model.constants.num_quantum_states: int
-        Number of quantum states N.
-
-    Reads
-    -----
-    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
-        Wavefunction coefficients in the diabatic basis.
-
-    Writes
-    ------
-    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
-        Density matrix elements in the diabatic basis.
-
-    Notes
-    -----
-    * B = sim.settings.batch_size
-    * N = sim.model.constants.num_quantum_states
-    """
-    num_states = sim.model.constants.num_quantum_states
-    # Compose the outer product |c><c| from the shared update_dm_db_wf, then apply
-    # the spin-LSC affine map: scale by sqrt(N+1) and subtract the identity shift.
-    state, parameters = update_dm_db_wf(
-        sim, state, parameters, wf_db_name=wf_db_name, dm_db_name=dm_db_name
-    )
-    state[dm_db_name] = (
-        np.sqrt(num_states + 1) * state[dm_db_name]
-        - 0.5 * functions.calc_gamma_w(num_states) * np.identity(num_states)[np.newaxis]
     )
     return state, parameters
