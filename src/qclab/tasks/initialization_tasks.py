@@ -816,8 +816,7 @@ def initialize_dm_db_coefficients_spin_lsc(
     dm_db_shift_name: str = "dm_db_shift",
 ):
     """
-    Initializes the scale and shift of the W-representation density-matrix estimator
-    of spin-LSC,
+    Initializes the scale and shift of the spin-LSC density-matrix estimator,
 
     .. math::
         \\rho_{\\zeta\\zeta'} = \\sqrt{N+1}\\, c_{\\zeta} c_{\\zeta'}^{*}
