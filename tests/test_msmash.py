@@ -94,6 +94,109 @@ def test_msmash_population_estimator():
     )
 
 
+def _householder(wf_db):
+    """
+    Return the Householder reflection U with U e_k equal to the normalized wf_db up to
+    a global phase, with k its largest-population component, as used by
+    functions.sample_wf_db_focused. The columns of U are the basis in which the sample
+    is focused.
+    """
+    wf_db = wf_db / np.linalg.norm(wf_db)
+    focused_ind = int(np.argmax(np.abs(wf_db) ** 2))
+    reflection_vec = -wf_db * np.exp(-1j * np.angle(wf_db[focused_ind]))
+    reflection_vec[focused_ind] += 1.0
+    unitary = np.identity(len(wf_db), dtype=complex) - 2.0 * np.outer(
+        reflection_vec, reflection_vec.conj()
+    ) / np.vdot(reflection_vec, reflection_vec)
+    return unitary, focused_ind
+
+
+def _focusing_basis_populations(dm_db, wf_db):
+    """
+    Return the populations of dm_db in the basis in which a sample of wf_db is
+    focused, and the index of the basis vector along wf_db.
+    """
+    unitary, focused_ind = _householder(wf_db)
+    return np.diag(unitary.conj().T @ dm_db @ unitary).real, focused_ind
+
+
+def test_msmash_focused_sampling_superposition():
+    """
+    Verify that focused sampling with the MSMASH squared magnitudes, for unnormalized
+    real and complex superpositions that differ between the trajectories of a batch,
+    gives normalized samples, a MASH population of exactly one for each trajectory's
+    own superposition and zero for every other vector of the basis in which its sample
+    is focused, and a result that does not depend on the normalization of the input.
+    """
+    rng = np.random.default_rng(5)
+    for num_states in (2, 3, 7):
+        alpha_n = functions.calc_alpha_n_msmash(num_states)
+        sq_magnitude_focused = 1.0 / num_states + (num_states - 1) / (
+            alpha_n * num_states
+        )
+        sq_magnitude_other = (alpha_n - 1.0) / (alpha_n * num_states)
+        for is_complex in (False, True):
+            num_trajs = 20
+            wf_db = rng.normal(size=(num_trajs, num_states)).astype(complex)
+            if is_complex:
+                wf_db = wf_db + 1j * rng.normal(size=(num_trajs, num_states))
+            wf_db_normalized = wf_db / np.linalg.norm(wf_db, axis=1, keepdims=True)
+            scale = rng.uniform(0.5, 3.0, size=(num_trajs, 1))
+            seeds = np.arange(num_trajs)
+            sampled = functions.sample_wf_db_focused(
+                scale * wf_db_normalized,
+                seeds,
+                sq_magnitude_focused,
+                sq_magnitude_other,
+            )
+            sampled_normalized = functions.sample_wf_db_focused(
+                wf_db_normalized, seeds, sq_magnitude_focused, sq_magnitude_other
+            )
+            np.testing.assert_allclose(
+                sampled, sampled_normalized, rtol=0.0, atol=1e-13
+            )
+            np.testing.assert_allclose(
+                np.linalg.norm(sampled, axis=1), 1.0, rtol=0.0, atol=1e-14
+            )
+            for traj in range(num_trajs):
+                dm_db = alpha_n * np.outer(sampled[traj], sampled[traj].conj()) + (
+                    1.0 - alpha_n
+                ) / num_states * np.identity(num_states)
+                populations, focused_ind = _focusing_basis_populations(
+                    dm_db, wf_db_normalized[traj]
+                )
+                expected = np.zeros(num_states)
+                expected[focused_ind] = 1.0
+                np.testing.assert_allclose(populations, expected, rtol=0.0, atol=1e-13)
+
+
+@pytest.mark.parametrize("model_name", ["SpinBoson", "HolsteinLattice"])
+def test_msmash_superposition_start(model_name):
+    """
+    Verify that MSMASH started from an unnormalized complex superposition gives, at
+    t = 0, a MASH population of exactly one for that superposition and zero for every
+    other vector of the basis in which the sample is focused, through the Algorithm's
+    own initialization Tasks.
+    """
+    model_class = {"SpinBoson": SpinBoson, "HolsteinLattice": HolsteinLattice}[
+        model_name
+    ]
+    sim_settings = dict(model_sim_settings[model_name])
+    sim_settings.update(num_trajs=10, batch_size=10, tmax=0.1)
+    sim = _make_sim(model_class(model_settings[model_name]), sim_settings)
+    num_states = sim.model.constants.num_quantum_states
+    rng = np.random.default_rng(7)
+    wf_db = rng.normal(size=num_states) + 1j * rng.normal(size=num_states)
+    sim.initial_state["wf_db"] = 2.5 * wf_db / np.linalg.norm(wf_db)
+    data = serial_driver(sim)
+    populations, focused_ind = _focusing_basis_populations(
+        data.data_dict["dm_db"][0], wf_db
+    )
+    expected = np.zeros(num_states)
+    expected[focused_ind] = 1.0
+    np.testing.assert_allclose(populations, expected, rtol=0.0, atol=1e-12)
+
+
 def test_msmash_state_consistency_after_hops():
     """
     Verify that the stored eigenvalues and active-surface wavefunction are consistent with
