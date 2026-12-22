@@ -43,6 +43,7 @@ class SpinMappingLinearizedSemiclassical(Algorithm):
         tasks.initialize_norm_factor,
         tasks.initialize_z,
         tasks.initialize_sq_magnitudes_focused_spin_lsc,
+        tasks.initialize_dm_db_coefficients_spin_lsc,
         tasks.initialize_wf_db_focused,
         tasks.update_h_q_tot,
     ]
@@ -101,7 +102,7 @@ class SpinMappingLinearizedSemiclassical(Algorithm):
 
     collect_recipe = [
         tasks.update_t,
-        tasks.update_dm_db_spin_lsc,
+        tasks.update_dm_db_wf_affine,
         # With the W-representation dm_db, this is the spin-LSC quantum energy.
         tasks.update_quantum_energy_dm,
         tasks.update_classical_energy,

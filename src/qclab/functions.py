@@ -1113,23 +1113,23 @@ def _bisect_root(calc_value, sign_zero, gamma_lower, gamma_upper, threshold):
     return gamma_mid, False
 
 
-def calc_alpha_n_mash(num_states):
+def calc_alpha_n_msmash(num_states):
     """
-    Population-estimator scaling factor of multi-state MASH,
+    Population-estimator scaling factor of MSMASH,
 
     .. math::
         \\alpha_N = (N - 1) / (H_N - 1),
 
-    where :math:`H_N` is the N-th harmonic number (Runeson and Manolopoulos, J. Chem. Phys.
-    159, 094115, 2023).
+    where :math:`H_N` is the N-th harmonic number (Runeson and Manolopoulos,
+    J. Chem. Phys. 159, 094115, 2023).
 
-    .. rubric:: Args
-
+    Parameters
+    ----------
     num_states : int
         Number of quantum states N.
 
-    .. rubric:: Returns
-
+    Returns
+    -------
     alpha_n : float
         Scaling factor :math:`\\alpha_N`.
     """
@@ -1318,59 +1318,6 @@ def calc_resc_dir_z_msmash(
             )
             resc_dir_z -= resc_dir_pair * np.conj(wf_adb[state_ind]) * wf_adb[hop_dest]
     return calc_z_physical_position_component(resc_dir_z, physical_z_conj_matrix)
-
-
-def sample_wf_db_focused_msmash(num_states, wf_db, seeds):
-    """
-    Default focused (spin-mapping) sampling of the diabatic wavefunction. The
-    populated state is the largest-population component of the supplied wavefunction;
-    its squared magnitudes are set so the MASH population estimator gives
-    :math:`\\Phi_{\\mathrm{init}}(0) = 1`,
-
-    .. math::
-        |c_{\\mathrm{init}}|^2 = 1/N + (N - 1) / (\\alpha_N N), \\qquad
-        |c_{\\zeta}|^2 = (\\alpha_N - 1) / (\\alpha_N N)\\ \\ (\\zeta \\neq \\mathrm{init}),
-
-    with :math:`\\alpha_N = (N - 1) / (H_N - 1)`; each state then gets a random global
-    phase drawn from the per-trajectory seed. A Model whose populated initial state is
-    not the largest-population component of the supplied wavefunction overrides this by
-    providing the ``sample_wf_db_msmash`` Ingredient (see initialize_wf_db_msmash).
-
-    Parameters
-    ----------
-    num_states : int
-        Number of quantum states N.
-    wf_db : ndarray of shape (B, N), dtype=complex128
-        Supplied diabatic state; its first-trajectory argmax sets the focused index.
-    seeds : ndarray of shape (B,), dtype=int
-        Per-trajectory random seeds.
-
-    Returns
-    -------
-    ndarray of shape (B, N), dtype=complex128
-        Sampled focused diabatic wavefunction.
-
-    Notes
-    -----
-    * B = number of trajectories (rows of the supplied wavefunction)
-    * N = num_states (number of quantum states)
-    """
-    wf_db = np.asarray(wf_db).reshape(-1, num_states)
-    batch_size = wf_db.shape[0]
-    init_state_ind = int(np.argmax(np.abs(wf_db[0]) ** 2))
-    alpha_n = calc_alpha_n_mash(num_states)
-    sq_magnitudes = np.full(num_states, (alpha_n - 1) / (alpha_n * num_states))
-    sq_magnitudes[init_state_ind] = 1.0 / num_states + (num_states - 1) / (
-        alpha_n * num_states
-    )
-    sampled_wf_db = np.empty((batch_size, num_states), dtype=complex)
-    for traj_ind in range(batch_size):
-        rng = np.random.default_rng(int(seeds[traj_ind]))
-        phase = rng.uniform(0.0, 2.0 * np.pi, num_states)
-        sampled_wf_db[traj_ind] = (np.cos(phase) + 1j * np.sin(phase)) * np.sqrt(
-            sq_magnitudes
-        )
-    return sampled_wf_db
 
 
 def sample_wf_db_focused(wf_db, seeds, sq_magnitude_focused, sq_magnitude_other):

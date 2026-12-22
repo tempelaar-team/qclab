@@ -32,20 +32,22 @@ except ImportError:
     from reference_settings import model_sim_settings, model_settings
 
 
-# Number of collect time steps (t < 4) over which the MSMASH density matrix of
-# FMOComplex is compared to its reference data.
+# Number of collect time steps (t < 4) over which the MSMASH density matrix and
+# energies of FMOComplex are compared to their reference data.
 MSMASH_FMO_NUM_COMPARED_TIME_POINTS = 40
+MSMASH_FMO_EARLY_TIME_KEYS = ("dm_db", "classical_energy", "quantum_energy")
 
 
 def assert_output_matches_reference(data, data_correct, model_class, algorithm_class):
     """
     Compares the output of a simulation to its reference data.
 
-    For MSMASH with FMOComplex, the density matrix is compared at early times only. In
-    this simulation, one trajectory undergoes repeated frustrated hops in quick
-    succession from about t = 6, where round-off that differs between platforms
-    changes the crossing times and the number of crossings. Over the whole simulation,
-    the density matrix is instead checked for unit trace and Hermiticity.
+    For MSMASH with FMOComplex, the density matrix and the classical and quantum
+    energies are compared at early times only. In this simulation, one trajectory
+    undergoes repeated frustrated hops in quick succession from about t = 6, where
+    round-off that differs between platforms changes the crossing times and the number
+    of crossings. Over the whole simulation, the density matrix is instead checked for
+    unit trace and Hermiticity.
     """
     early_times_only = (
         algorithm_class is MultiStateMappingApproachToSurfaceHopping
@@ -56,6 +58,7 @@ def assert_output_matches_reference(data, data_correct, model_class, algorithm_c
         if early_times_only and key == "dm_db":
             np.testing.assert_allclose(np.trace(val, axis1=1, axis2=2), 1.0, atol=1e-10)
             np.testing.assert_allclose(val, np.conj(np.swapaxes(val, 1, 2)), atol=1e-12)
+        if early_times_only and key in MSMASH_FMO_EARLY_TIME_KEYS:
             val = val[:MSMASH_FMO_NUM_COMPARED_TIME_POINTS]
             val_correct = val_correct[:MSMASH_FMO_NUM_COMPARED_TIME_POINTS]
         np.testing.assert_allclose(val, val_correct, rtol=1e-5, atol=1e-8)
@@ -82,12 +85,6 @@ def test_output_serial():
             LandauZenerSurfaceHopping,
             SpinMappingLinearizedSemiclassical,
         ]:
-            if (
-                algorithm_class is MultiStateMappingApproachToSurfaceHopping
-                and model_class is HolsteinLatticeReciprocalSpace
-            ):
-                # The default MSMASH sampling assumes a site (real-space) diabatic basis.
-                continue
             if (
                 algorithm_class is LandauZenerSurfaceHopping
                 and model_class is FMOComplex
@@ -142,12 +139,6 @@ def test_output_multiprocessing():
             LandauZenerSurfaceHopping,
             SpinMappingLinearizedSemiclassical,
         ]:
-            if (
-                algorithm_class is MultiStateMappingApproachToSurfaceHopping
-                and model_class is HolsteinLatticeReciprocalSpace
-            ):
-                # The default MSMASH sampling assumes a site (real-space) diabatic basis.
-                continue
             if (
                 algorithm_class is LandauZenerSurfaceHopping
                 and model_class is FMOComplex

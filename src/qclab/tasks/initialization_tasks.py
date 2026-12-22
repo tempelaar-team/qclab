@@ -668,78 +668,7 @@ def initialize_dm_adb_0_fssh(
     return state, parameters
 
 
-def initialize_wf_db_msmash(
-    sim: Simulation,
-    state: dict,
-    parameters: dict,
-    wf_db_name: str = "wf_db",
-    seed_name: str = "seed",
-):
-    """
-    Sample the focused (spin-mapping) diabatic wavefunction, writing the draw back to
-    state[wf_db_name].
-
-    Uses a Model-supplied ``sample_wf_db_msmash`` Ingredient when the Model provides
-    one, so a Model whose populated initial state is not the largest-population
-    component of the supplied wavefunction can supply its own sampler to draw its
-    intended ensemble.
-    Otherwise the default focused sampling (functions.sample_wf_db_focused_msmash) is used. The
-    default reads the focused state from the supplied wavefunction (its
-    largest-population component): an initial condition, not an Algorithm setting.
-
-    Optional Keyword Arguments
-    --------------------------
-    wf_db_name:
-        Name of the diabatic wavefunction in the State object.
-    seed_name:
-        Name of the per-trajectory random seeds in the State object.
-
-    Ingredients
-    -----------
-    sample_wf_db_msmash: optional, default: ``functions.sample_wf_db_focused_msmash``
-        Model-supplied focused sampler; when absent, the default
-        functions.sample_wf_db_focused_msmash is used.
-
-    Constants and Settings
-    ----------------------
-    sim.model.constants.num_quantum_states:
-        Number of quantum states N.
-
-    Reads
-    -----
-    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
-        Supplied initial diabatic state (focused index).
-    state[seed_name]: ndarray of shape (B,), dtype=int
-        Per-trajectory random seeds.
-
-    Writes
-    ------
-    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
-        Sampled focused diabatic wavefunction.
-
-    Notes
-    -----
-    * B = sim.settings.batch_size
-    * N = sim.model.constants.num_quantum_states
-    """
-    sample_wf_db_msmash, has_sample_wf_db_msmash = sim.model.get("sample_wf_db_msmash")
-    if has_sample_wf_db_msmash:
-        state[wf_db_name] = sample_wf_db_msmash(
-            sim.model,
-            parameters,
-            wf_db=np.asarray(state[wf_db_name]),
-            seeds=state[seed_name],
-        )
-    else:
-        state[wf_db_name] = functions.sample_wf_db_focused_msmash(
-            sim.model.constants.num_quantum_states,
-            np.asarray(state[wf_db_name]),
-            state[seed_name],
-        )
-    return state, parameters
-
-
-def initialize_act_surf_msmash(
+def initialize_act_surf_ind_msmash(
     sim: Simulation,
     state: dict,
     parameters: dict,
@@ -780,6 +709,145 @@ def initialize_act_surf_msmash(
         np.abs(functions.transform_vec(state[wf_db_name], state[eigvecs_name])) ** 2,
         axis=1,
     ).astype(int)
+    return state, parameters
+
+
+def initialize_dm_db_coefficients_msmash(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_scale_name: str = "dm_db_scale",
+    dm_db_shift_name: str = "dm_db_shift",
+):
+    """
+    Initializes the scale and shift of the MASH density-matrix estimator,
+
+    .. math::
+        \\rho_{\\zeta\\zeta'} = \\alpha_N\\, c_{\\zeta} c_{\\zeta'}^{*}
+            + \\delta_{\\zeta\\zeta'}\\,(1 - \\alpha_N) / N,
+
+    whose diagonal is the MASH population estimator
+    :math:`\\Phi_{\\zeta} = 1/N + \\alpha_N\\,(|c_{\\zeta}|^2 - 1/N)`, with
+    :math:`c` the diabatic wavefunction and :math:`\\alpha_N` the population-estimator
+    scaling factor (see ``functions.calc_alpha_n_msmash``). The density matrix itself
+    is formed by ``update_dm_db_wf_affine``.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_scale_name:
+        Name under which to store the scale of the outer product in the State object.
+    dm_db_shift_name:
+        Name under which to store the shift along the identity in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Writes
+    ------
+    state[dm_db_scale_name]: float
+        Scale of the outer product, :math:`\\alpha_N`.
+    state[dm_db_shift_name]: float
+        Shift along the identity, :math:`(1 - \\alpha_N) / N`.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    alpha_n = functions.calc_alpha_n_msmash(num_states)
+    state[dm_db_scale_name] = alpha_n
+    state[dm_db_shift_name] = (1.0 - alpha_n) / num_states
+    return state, parameters
+
+
+def initialize_sq_magnitudes_focused_msmash(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    sq_magnitude_focused_name: str = "sq_magnitude_focused",
+    sq_magnitude_other_name: str = "sq_magnitude_other",
+):
+    """
+    Initializes the squared magnitudes of the MSMASH focused sampling.
+
+    .. math::
+        |c_{\\zeta'}|^2 = \\frac{1}{N} + \\frac{N - 1}{\\alpha_N N}, \\qquad
+        |c_{\\zeta}|^2 = \\frac{\\alpha_N - 1}{\\alpha_N N}\\ \\ (\\zeta \\neq \\zeta'),
+
+    with :math:`c` the wavefunction in the basis in which the sample is focused (see
+    ``functions.sample_wf_db_focused``), :math:`\\zeta'` its focused component and
+    :math:`\\alpha_N` the population-estimator scaling factor (see
+    ``functions.calc_alpha_n_msmash``), so that the MASH population estimator gives
+    exactly 1 for the focused state and 0 for the others.
+
+    Optional Keyword Arguments
+    --------------------------
+    sq_magnitude_focused_name:
+        Name under which to store the squared magnitude of the focused component in
+        the State object.
+    sq_magnitude_other_name:
+        Name under which to store the squared magnitude of the other components in
+        the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Writes
+    ------
+    state[sq_magnitude_focused_name]: float
+        Squared magnitude of the focused component.
+    state[sq_magnitude_other_name]: float
+        Squared magnitude of the other components.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    alpha_n = functions.calc_alpha_n_msmash(num_states)
+    state[sq_magnitude_focused_name] = 1.0 / num_states + (num_states - 1) / (
+        alpha_n * num_states
+    )
+    state[sq_magnitude_other_name] = (alpha_n - 1) / (alpha_n * num_states)
+    return state, parameters
+
+
+def initialize_dm_db_coefficients_spin_lsc(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_scale_name: str = "dm_db_scale",
+    dm_db_shift_name: str = "dm_db_shift",
+):
+    """
+    Initializes the scale and shift of the spin-LSC density-matrix estimator,
+
+    .. math::
+        \\rho_{\\zeta\\zeta'} = \\sqrt{N+1}\\, c_{\\zeta} c_{\\zeta'}^{*}
+            - \\delta_{\\zeta\\zeta'}\\, \\gamma_{\\mathrm{W}} / 2,
+
+    with :math:`c` the diabatic wavefunction and :math:`\\gamma_{\\mathrm{W}}` the
+    zero-point energy parameter (see ``functions.calc_gamma_w``). The density matrix
+    itself is formed by ``update_dm_db_wf_affine``.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_scale_name:
+        Name under which to store the scale of the outer product in the State object.
+    dm_db_shift_name:
+        Name under which to store the shift along the identity in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Writes
+    ------
+    state[dm_db_scale_name]: float
+        Scale of the outer product, :math:`\\sqrt{N+1}`.
+    state[dm_db_shift_name]: float
+        Shift along the identity, :math:`-\\gamma_{\\mathrm{W}} / 2`.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    state[dm_db_scale_name] = np.sqrt(num_states + 1)
+    state[dm_db_shift_name] = -0.5 * functions.calc_gamma_w(num_states)
     return state, parameters
 
 

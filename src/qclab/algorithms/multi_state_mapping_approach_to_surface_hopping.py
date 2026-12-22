@@ -17,6 +17,12 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
     """
     Multi-state mapping approach to surface hopping (MSMASH) algorithm class.
 
+    Each trajectory starts focused on the initial ``wf_db`` (see
+    ``functions.sample_wf_db_focused``). For more than two states, focused sampling
+    on a superposition depends on the basis the Model is written in, so a Model in
+    another basis (for example the Holstein lattice in reciprocal space rather than
+    real space) generally gives different results.
+
     Reference publication:
 
     Runeson & Manolopoulos. J. Chem. Phys. 2023, 159 (9), 094115.
@@ -48,7 +54,9 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
         ),
         tasks.initialize_physical_z_conj_matrix,
         # End physical z-conjugation matrix.
-        tasks.initialize_wf_db_msmash,
+        tasks.initialize_sq_magnitudes_focused_msmash,
+        tasks.initialize_dm_db_coefficients_msmash,
+        tasks.initialize_wf_db_focused,
         tasks.update_h_q_tot,
         partial(
             tasks.diagonalize_matrix,
@@ -63,7 +71,7 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
             output_eigvecs_name="eigvecs",
         ),
         partial(tasks.copy_in_state, copy_name="eigvecs_previous", orig_name="eigvecs"),
-        tasks.initialize_act_surf_msmash,
+        tasks.initialize_act_surf_ind_msmash,
         tasks.update_act_surf_wf,
         tasks.initialize_norm_factor,
     ]
@@ -137,7 +145,11 @@ class MultiStateMappingApproachToSurfaceHopping(Algorithm):
 
     collect_recipe = [
         tasks.update_t,
-        tasks.update_dm_db_msmash,
+        tasks.update_dm_db_wf_affine,
+        partial(tasks.update_quantum_energy_wf, wf_db_name="act_surf_wf"),
+        tasks.update_classical_energy,
         tasks.collect_t,
         tasks.collect_dm_db,
+        tasks.collect_classical_energy,
+        tasks.collect_quantum_energy,
     ]
