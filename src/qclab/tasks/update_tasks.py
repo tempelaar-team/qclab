@@ -1820,6 +1820,126 @@ def update_h_q_tot(
     return state, parameters
 
 
+def update_phase_adb(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    phase_adb_name: str = "phase_adb",
+    eigvals_name: str = "eigvals",
+):
+    """
+    Updates the accumulated phase of each adiabatic state.
+
+    The phase is the time integral of the eigenvalue. Each update time step contributes
+    the eigenvalue at its end multiplied by the update time step.
+
+    Optional Keyword Arguments
+    --------------------------
+    phase_adb_name:
+        Name of the accumulated phases in the State object.
+    eigvals_name:
+        Name of the eigenvalues in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.settings.dt_update: float
+        Update time step.
+
+    Reads
+    -----
+    state[phase_adb_name]: ndarray of shape (B, N), dtype=float64
+        Accumulated phase of each adiabatic state.
+    state[eigvals_name]: ndarray of shape (B, N), dtype=float64
+        Eigenvalues of the total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[phase_adb_name]: ndarray of shape (B, N), dtype=float64
+        Updated accumulated phase of each adiabatic state.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state[phase_adb_name] = (
+        state[phase_adb_name] + state[eigvals_name] * sim.settings.dt_update
+    )
+    return state, parameters
+
+
+def update_h_q_tot_branch_pair(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    h_q_name: str = "h_q",
+    h_q_tot_branch_pair_name: str = "h_q_tot_branch_pair",
+):
+    """
+    Updates the total Hamiltonian of the quantum subsystem of each branch pair.
+
+    The quantum–classical interaction Hamiltonian is evaluated at the average of the
+    classical coordinates of the two branches. The quantum Hamiltonian is taken to be
+    the same for all branches of a trajectory.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    h_q_name:
+        Name of the quantum Hamiltonian in the State object.
+    h_q_tot_branch_pair_name:
+        Name of the total quantum Hamiltonian of the branch pairs in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states.
+
+    Ingredients
+    -----------
+    h_qc:
+        Quantum–classical interaction Hamiltonian.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[h_q_name]: ndarray of shape (B, N, N), dtype=complex128
+        Quantum Hamiltonian.
+
+    Writes
+    ------
+    state[h_q_tot_branch_pair_name]: ndarray of shape (P, N, N), dtype=complex128
+        Total quantum Hamiltonian (quantum plus quantum–classical) of each branch pair.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * P = (B // N) * N * (N - 1) // 2, the number of branch pairs in the batch
+    * The batch is ordered by trajectory, with the N branches of each trajectory
+      consecutive and in the order of their initial active surface.
+    * Branch pairs are ordered as in ``np.triu_indices(N, 1)``.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    num_branches = num_states
+    num_trajs = sim.settings.batch_size // num_branches
+    branch_ind_1, branch_ind_2 = np.triu_indices(num_branches, 1)
+    z = state[z_name].reshape((num_trajs, num_branches, -1))
+    z_branch_pair = 0.5 * (z[:, branch_ind_1] + z[:, branch_ind_2])
+    z_branch_pair = z_branch_pair.reshape((num_trajs * len(branch_ind_1), z.shape[-1]))
+    h_q = state[h_q_name].reshape((num_trajs, num_branches, num_states, num_states))
+    h_q_branch_pair = h_q[:, branch_ind_1].reshape((-1, num_states, num_states))
+    h_qc, _ = sim.model.get("h_qc")
+    state[h_q_tot_branch_pair_name] = h_q_branch_pair + h_qc(
+        sim.model, parameters, z=z_branch_pair
+    )
+    return state, parameters
+
+
 def update_z_rk4_k123(
     sim: Simulation,
     state: dict,
@@ -2465,6 +2585,189 @@ def update_dm_db_fssh(
     dm_db = functions.transform_mat(dm_adb, eigvecs, adb_to_db=True)
     state[dm_adb_name] = dm_adb
     state[dm_db_name] = dm_db
+    return state, parameters
+
+
+def update_dm_db_cfssh(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    act_surf_ind_name: str = "act_surf_ind",
+    act_surf_wf_name: str = "act_surf_wf",
+    dm_adb_0_name: str = "dm_adb_0",
+    phase_adb_name: str = "phase_adb",
+    eigvecs_branch_pair_name: str = "eigvecs_branch_pair",
+    physical_z_conj_matrix_name: str = "physical_z_conj_matrix",
+    dm_db_name: str = "dm_db",
+):
+    """
+    Updates the diabatic density matrix for C-FSSH.
+
+    .. math::
+
+        \\hat{\\rho} = \\sum_{\\alpha} \\rho_{0,\\alpha\\alpha}
+            \\vert a_{\\alpha} \\rangle\\langle a_{\\alpha} \\vert
+            + \\sum_{\\alpha < \\beta} \\left( \\rho_{0,\\alpha\\beta}
+            \\delta_{\\alpha a_{\\alpha}} \\delta_{\\beta a_{\\beta}} F_{\\alpha\\beta}
+            e^{-i(\\phi_{\\alpha} - \\phi_{\\beta})}
+            \\vert \\alpha \\rangle\\langle \\beta \\vert + \\mathrm{H.c.} \\right)
+
+    Here, :math:`\\rho_{0}` is the initial adiabatic density matrix, :math:`a_{\\alpha}`
+    is the active surface of branch :math:`\\alpha`, and :math:`\\phi_{\\alpha}` is the
+    accumulated phase of adiabatic state :math:`\\alpha` in branch :math:`\\alpha`. In
+    the second term, the adiabatic states are those of the branch pair. The overlap of
+    the classical wavepackets of the two branches is
+
+    .. math::
+
+        F_{\\alpha\\beta} = \\exp\\left( -\\frac{1}{2} \\sum_{\\xi}
+            \\vert \\Delta p_{\\xi} \\Delta q_{\\xi} \\vert \\right),
+
+    with :math:`\\Delta q_{\\xi}` and :math:`\\Delta p_{\\xi}` the differences of the
+    physical positions and momenta. This is the parameter-free form of Bondarenko &
+    Tempelaar, J. Chem. Phys. 2023, 158 (5), 054117,
+    https://doi.org/10.1063/5.0135456. For a Model not defined in a physical basis, the
+    components of these differences along each of the Model's classical coordinates are
+    used. The overlap depends on the choice of classical coordinates: it changes if
+    these are replaced by linear combinations of them.
+
+    The term of a branch pair is stored with its first branch. All terms are multiplied
+    by the number of branches, which simplifies the subsequent averaging.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    act_surf_ind_name:
+        Name of the active surface index in the State object.
+    act_surf_wf_name:
+        Name of the active surface wavefunction in the State object.
+    dm_adb_0_name:
+        Name of the initial adiabatic density matrix in the State object.
+    phase_adb_name:
+        Name of the accumulated phases in the State object.
+    eigvecs_branch_pair_name:
+        Name of the eigenvectors of the branch pairs in the State object.
+    physical_z_conj_matrix_name:
+        Name of the physical z-conjugation matrix in the State object.
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[act_surf_ind_name]: ndarray of shape (B,), dtype=int
+        Active surface index in each branch.
+    state[act_surf_wf_name]: ndarray of shape (B, N), dtype=complex128
+        Wavefunction of the active surface in each branch.
+    state[dm_adb_0_name]: ndarray of shape (B, N, N), dtype=complex128
+        Initial density matrix in the adiabatic basis.
+    state[phase_adb_name]: ndarray of shape (B, N), dtype=float64
+        Accumulated phase of each adiabatic state.
+    state[eigvecs_branch_pair_name]: ndarray of shape (P, N, N), dtype=complex128
+        Eigenvectors of the total quantum Hamiltonian of each branch pair.
+    state[physical_z_conj_matrix_name]: ndarray of shape (C, C), dtype=complex128
+        Physical z-conjugation matrix.
+
+    Writes
+    ------
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * P = (B // N) * N * (N - 1) // 2, the number of branch pairs in the batch
+    * The batch is ordered by trajectory, with the N branches of each trajectory
+      consecutive and in the order of their initial active surface.
+    * Branch pairs are ordered as in ``np.triu_indices(N, 1)``.
+    * The gauge of the branch-pair eigenvectors must be continued from the initial
+      eigenvectors, which define the phases of the initial density matrix.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    num_branches = num_states
+    batch_size = sim.settings.batch_size
+    num_trajs = batch_size // num_branches
+    act_surf_ind = state[act_surf_ind_name].reshape((num_trajs, num_branches))
+    act_surf_wf = state[act_surf_wf_name]
+    # The initial density matrix is the same for all branches of a trajectory.
+    dm_adb_0 = state[dm_adb_0_name][::num_branches]
+    physical_z_conj_matrix = state[physical_z_conj_matrix_name]
+    # Calculate the populations.
+    branch_weights = np.real(np.einsum("tbb->tb", dm_adb_0)).flatten()
+    dm_db = np.einsum(
+        "t,ti,tj->tij",
+        branch_weights,
+        act_surf_wf,
+        np.conj(act_surf_wf),
+        optimize="greedy",
+    ).reshape((num_trajs, num_branches, num_states, num_states))
+    # Calculate the overlap of the classical wavepackets of each branch pair.
+    branch_ind_1, branch_ind_2 = np.triu_indices(num_branches, 1)
+    z = state[z_name].reshape((num_trajs, num_branches, -1))
+    z_diff = z[:, branch_ind_1] - z[:, branch_ind_2]
+    z_diff_physical_position = functions.calc_z_physical_position_component(
+        z_diff, physical_z_conj_matrix
+    )
+    z_diff_physical_momentum = functions.calc_z_physical_momentum_component(
+        z_diff, physical_z_conj_matrix
+    )
+    # The product of the physical position and momentum differences is twice the product
+    # of the magnitudes of the corresponding components of z, which cancels the
+    # prefactor of 1/2.
+    wavepacket_overlap = np.exp(
+        -np.sum(
+            np.abs(z_diff_physical_position) * np.abs(z_diff_physical_momentum), axis=-1
+        )
+    )
+    # Calculate the coherences.
+    on_init_surf_bool = act_surf_ind == np.arange(num_branches)
+    phase_adb_branch = np.einsum(
+        "tbb->tb",
+        state[phase_adb_name].reshape((num_trajs, num_branches, num_states)),
+    )
+    coherence = (
+        dm_adb_0[:, branch_ind_1, branch_ind_2]
+        * (on_init_surf_bool[:, branch_ind_1] & on_init_surf_bool[:, branch_ind_2])
+        * wavepacket_overlap
+        * np.exp(
+            -1j
+            * (phase_adb_branch[:, branch_ind_1] - phase_adb_branch[:, branch_ind_2])
+        )
+    )
+    num_branch_pairs = len(branch_ind_1)
+    eigvecs_branch_pair = state[eigvecs_branch_pair_name].reshape(
+        (num_trajs, num_branch_pairs, num_states, num_states)
+    )
+    # Branch indices repeat across pairs, so accumulate pair by pair.
+    for branch_pair_ind in range(num_branch_pairs):
+        dm_db_branch_pair = np.einsum(
+            "t,ti,tj->tij",
+            coherence[:, branch_pair_ind],
+            eigvecs_branch_pair[:, branch_pair_ind, :, branch_ind_1[branch_pair_ind]],
+            np.conj(
+                eigvecs_branch_pair[
+                    :, branch_pair_ind, :, branch_ind_2[branch_pair_ind]
+                ]
+            ),
+            optimize="greedy",
+        )
+        dm_db[:, branch_ind_1[branch_pair_ind]] += dm_db_branch_pair + np.conj(
+            np.swapaxes(dm_db_branch_pair, -1, -2)
+        )
+    # This reweighting by the number of branches simplifies the subsequent averaging.
+    state[dm_db_name] = num_branches * dm_db.reshape(
+        (batch_size, num_states, num_states)
+    )
     return state, parameters
 
 

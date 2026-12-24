@@ -184,6 +184,56 @@ As an additional example of a complete algorithm we include the source code for 
       :linenos:
       :pyobject: FewestSwitchesSurfaceHopping
 
+.. _cfssh_source:
+
+Coherent Fewest-Switches Surface Hopping Example
+------------------------------------------------
+
+The coherent fewest-switches surface hopping (C-FSSH) algorithm of Tempelaar and Reichman (J. Chem. Phys. **148**, 102309, 2018) is defined in the module ``qclab.algorithms.fewest_switches_surface_hopping`` (class ``CoherentFewestSwitchesSurfaceHopping``) and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+Each trajectory has one branch per adiabatic state, which starts in that state and is propagated as in FSSH. All branches of a trajectory share the initial classical coordinates and the random numbers for the hops.
+The adiabatic populations follow from the active surfaces of the branches. The adiabatic coherences follow from pairs of branches that are both on their initial active surface: each pair contributes a phase factor, from the difference between the accumulated phases of its two branches, multiplied by the overlap of their classical wavepackets.
+The overlap is the parameter-free form of Bondarenko and Tempelaar (J. Chem. Phys. **158**, 054117, 2023), evaluated from the differences between the physical positions and momenta of the two branches (see :ref:`physical_z_conj`).
+
+The settings ``num_trajs`` and ``batch_size`` count branches, so both must be multiples of the number of quantum states, and the number of sampled initial classical coordinates is ``num_trajs`` divided by that number.
+The classical wavepackets represent zero-point fluctuations, so the classical coordinates should be sampled from a Boltzmann rather than a Wigner distribution.
+The overlap is a product over the classical coordinates of the Model, so the same system defined in linear combinations of these coordinates generally yields a different density matrix.
+
+.. list-table:: C-FSSH settings
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Setting
+     - Description
+   * - ``fssh_deterministic``
+     - Whether each trajectory has one branch per adiabatic state. Must be ``True`` (default).
+   * - ``gauge_fixing``
+     - Gauge-fixing mode for the eigenvectors of the branches (default ``"sign_overlap"``). The eigenvectors of the branch pairs always use ``"phase_overlap"``.
+   * - ``use_gauge_field_force``
+     - Whether to add the gauge-field force (default ``False``).
+
+.. list-table:: C-FSSH collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system.
+   * - ``classical_energy``
+     - The classical energy of the system.
+   * - ``dm_db``
+     - The diabatic density matrix of the quantum subsystem.
+   * - ``t``
+     - The time points of the simulation.
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/fewest_switches_surface_hopping.py
+      :language: python
+      :linenos:
+      :pyobject: CoherentFewestSwitchesSurfaceHopping
+
 .. _msmash_source:
 
 Multi-State Mapping Approach to Surface Hopping Example
