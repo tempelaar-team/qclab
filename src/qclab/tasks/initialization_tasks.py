@@ -668,6 +668,93 @@ def initialize_dm_adb_0_fssh(
     return state, parameters
 
 
+def initialize_phase_adb(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    phase_adb_name: str = "phase_adb",
+):
+    """
+    Initializes the accumulated phase of each adiabatic state to zero.
+
+    Optional Keyword Arguments
+    --------------------------
+    phase_adb_name:
+        Name of the accumulated phases in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states.
+
+    Writes
+    ------
+    state[phase_adb_name]: ndarray of shape (B, N), dtype=float64
+        Accumulated phase of each adiabatic state.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state[phase_adb_name] = np.zeros(
+        (sim.settings.batch_size, sim.model.constants.num_quantum_states)
+    )
+    return state, parameters
+
+
+def initialize_eigvecs_branch_pair(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    eigvecs_name: str = "eigvecs",
+    eigvecs_branch_pair_name: str = "eigvecs_branch_pair",
+):
+    """
+    Initializes the eigenvectors of each branch pair.
+
+    All branches of a trajectory share the initial classical coordinates, so the
+    eigenvectors of a branch pair are initially those of its branches.
+
+    Optional Keyword Arguments
+    --------------------------
+    eigvecs_name:
+        Name of the eigenvectors of the branches in the State object.
+    eigvecs_branch_pair_name:
+        Name of the eigenvectors of the branch pairs in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states.
+
+    Reads
+    -----
+    state[eigvecs_name]: ndarray of shape (B, N, N), dtype=complex128
+        Eigenvectors of the total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[eigvecs_branch_pair_name]: ndarray of shape (P, N, N), dtype=complex128
+        Eigenvectors of the total quantum Hamiltonian of each branch pair.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    * P = (B // N) * N * (N - 1) // 2, the number of branch pairs in the batch
+    * The batch is ordered by trajectory, with the N branches of each trajectory
+      consecutive and in the order of their initial active surface.
+    * Branch pairs are ordered as in ``np.triu_indices(N, 1)``.
+    """
+    num_branches = sim.model.constants.num_quantum_states
+    num_branch_pairs = num_branches * (num_branches - 1) // 2
+    state[eigvecs_branch_pair_name] = np.repeat(
+        state[eigvecs_name][::num_branches], num_branch_pairs, axis=0
+    )
+    return state, parameters
+
+
 def initialize_act_surf_ind_msmash(
     sim: Simulation,
     state: dict,

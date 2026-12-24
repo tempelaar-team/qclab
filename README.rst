@@ -26,6 +26,7 @@ The following algorithms are implemented making use of the complex-classical coo
 
 * Mean-field (Ehrenfest) dynamics [2]
 * Fewest-switches surface hopping (FSSH) dynamics [3]
+* Coherent fewest-switches surface hopping (C-FSSH) dynamics [4, 13]
 * Multi-state mapping approach to surface hopping (MSMASH) dynamics [9]
 * Landau–Zener surface hopping (LZSH) dynamics [10, 11]
 * Spin-mapping linearized semiclassical (spin-LSC) dynamics [12]
@@ -90,4 +91,5 @@ Bibliography
 10. Belyaev, A. K.; Lasser, C.; Trigila, G. Landau–Zener Type Surface Hopping Algorithms. J. Chem. Phys. 2014, 140 (22), 224108. https://doi.org/10.1063/1.4882073.
 11. Jíra, T.; Janoš, J.; Slavíček, P. Critical Assessment of Curvature-Driven Surface Hopping Algorithms. J. Chem. Theory Comput. 2025, 21 (19), 9784–9798. https://doi.org/10.1021/acs.jctc.5c01176.
 12. Runeson, J. E.; Richardson, J. O. Generalized Spin Mapping for Quantum–Classical Dynamics. J. Chem. Phys. 2020, 152 (8), 084110. https://doi.org/10.1063/1.5143412.
+13. Bondarenko, A. S.; Tempelaar, R. Overcoming Positivity Violations for Density Matrices in Surface Hopping. J. Chem. Phys. 2023, 158 (5), 054117. https://doi.org/10.1063/5.0135456.
 
