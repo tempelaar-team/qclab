@@ -1,10 +1,11 @@
 """
-This module contains the SpinMappingLinearizedSemiclassical algorithm class.
+This module contains the SpinMappingLinearizedSemiclassical and
+SpinMappingLinearizedSemiclassicalAbInitio algorithm classes.
 """
 
-# This implementation, including Tasks and functions it uses from qclab.tasks and
-# qclab.functions, was developed and validated with reference to SQD
-# (https://github.com/mandalgrouptamu/SQD, commit f9e5743), used with permission
+# Portions of these Algorithms, including Tasks and functions they use from
+# qclab.tasks and qclab.functions, were developed and validated with reference to
+# SQD (https://github.com/mandalgrouptamu/SQD, commit f9e5743), used with permission
 # from Arkajit Mandal.
 
 from functools import partial
@@ -108,6 +109,140 @@ class SpinMappingLinearizedSemiclassical(Algorithm):
         tasks.update_classical_energy,
         tasks.collect_t,
         tasks.collect_dm_db,
+        tasks.collect_classical_energy,
+        tasks.collect_quantum_energy,
+    ]
+
+
+class SpinMappingLinearizedSemiclassicalAbInitio(Algorithm):
+    """
+    Spin-mapping linearized semiclassical (spin-LSC) algorithm class implemented in
+    the adiabatic basis for compatibility with *ab initio* calculations.
+    """
+
+    def __init__(self, settings=None):
+        if settings is None:
+            settings = {}
+        self.default_settings = {
+            "update_wf_adb_eig_num_substeps": 10,
+            "use_wf_overlaps_for_adb_connection": False,
+        }
+        super().__init__(self.default_settings, settings)
+
+    initialization_recipe = [
+        tasks.initialize_variable_objects,
+        partial(tasks.copy_to_parameters, state_name="seed", parameters_name="seed"),
+        tasks.initialize_norm_factor,
+        tasks.initialize_z,
+        tasks.initialize_sq_magnitudes_focused_spin_lsc,
+        tasks.initialize_dm_db_coefficients_spin_lsc,
+        partial(tasks.initialize_wf_db_focused, wf_db_name="wf_adb"),
+        partial(
+            tasks.update_ab_initio_property,
+            property_dict={
+                "energy": {"z": "z", "excited_amplitudes": True},
+                # All gradients are needed for the zero-point energy correction.
+                "gradient": {"z": "z", "state_inds_gradient": None},
+                "derivative_coupling": {
+                    "z": "z",
+                    "state_inds_derivative_coupling": None,
+                },
+            },
+        ),
+        tasks.update_h_q_tot,
+        tasks.update_classical_force,
+        tasks.update_derivative_coupling_dzc,
+        partial(
+            tasks.update_wf_db_force_spin_lsc,
+            wf_db_name="wf_adb",
+            wf_db_force_name="wf_adb_force_spin_lsc",
+        ),
+        partial(
+            tasks.update_quantum_classical_force,
+            wf_db_name="wf_adb_force_spin_lsc",
+        ),
+        tasks.add_zero_point_force_spin_lsc,
+        tasks.update_adb_connection,
+    ]
+
+    update_recipe = [
+        partial(
+            tasks.copy_in_state,
+            copy_name="aip_excited_amplitudes_previous",
+            orig_name="aip_excited_amplitudes",
+        ),
+        partial(
+            tasks.copy_in_state,
+            copy_name="adb_connection_previous",
+            orig_name="adb_connection",
+        ),
+        partial(tasks.copy_in_state, copy_name="h_q_tot_previous", orig_name="h_q_tot"),
+        partial(
+            tasks.copy_in_state,
+            copy_name="quantum_classical_force_previous",
+            orig_name="quantum_classical_force",
+        ),
+        partial(
+            tasks.copy_in_state,
+            copy_name="classical_force_previous",
+            orig_name="classical_force",
+        ),
+        partial(
+            tasks.copy_in_state,
+            copy_name="z_previous",
+            orig_name="z",
+        ),
+        tasks.update_q_velocity_verlet,
+        partial(
+            tasks.update_ab_initio_property,
+            property_dict={
+                "energy": {"z": "z", "excited_amplitudes": True},
+                # All gradients are needed for the zero-point energy correction.
+                "gradient": {"z": "z", "state_inds_gradient": None},
+                "derivative_coupling": {
+                    "z": "z",
+                    "state_inds_derivative_coupling": None,
+                },
+                "wf_overlaps": {
+                    "z": "z",
+                    "z_previous": "z_previous",
+                    "amplitudes_previous": "aip_excited_amplitudes_previous",
+                    "amplitudes_current": "aip_excited_amplitudes",
+                },
+            },
+        ),
+        tasks.update_wf_overlaps_gauge,
+        tasks.update_derivative_coupling_dzc,
+        tasks.update_derivative_coupling_dzc_gauge,
+        partial(tasks.update_adb_connection, update_derivative_coupling=False),
+        tasks.update_h_q_tot,
+        partial(
+            tasks.update_wf_db_force_spin_lsc,
+            wf_db_name="wf_adb",
+            wf_db_force_name="wf_adb_force_spin_lsc",
+        ),
+        partial(
+            tasks.update_quantum_classical_force,
+            wf_db_name="wf_adb_force_spin_lsc",
+        ),
+        tasks.add_zero_point_force_spin_lsc,
+        partial(
+            tasks.update_wf_adb_hop_prob,
+            update_hopping_probabilities=False,
+        ),
+        tasks.update_p_velocity_verlet,
+        tasks.update_classical_force,
+    ]
+
+    collect_recipe = [
+        tasks.update_t,
+        partial(tasks.update_dm_db_wf_affine, wf_db_name="wf_adb"),
+        # With the W-representation density matrix, this is the spin-LSC quantum
+        # energy.
+        tasks.update_quantum_energy_dm,
+        tasks.update_classical_energy,
+        tasks.collect_t,
+        partial(tasks.collect_dm_db, dm_db_name="dm_db", dm_db_output_name="dm_adb"),
         tasks.collect_classical_energy,
         tasks.collect_quantum_energy,
     ]

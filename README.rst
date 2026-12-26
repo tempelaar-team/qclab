@@ -32,6 +32,7 @@ The following algorithms are implemented making use of the complex-classical coo
 * Ab Initio Mean-Field dynamics
 * Ab Initio FSSH dynamics
 * Ab Initio LZSH dynamics
+* Ab Initio spin-LSC dynamics
 
 Model Systems
 `````````````

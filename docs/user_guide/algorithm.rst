@@ -395,3 +395,37 @@ The adiabatic wavefunction ``wf_adb`` is propagated as in *ab initio* fewest-swi
       :language: python
       :linenos:
       :pyobject: LandauZenerSurfaceHoppingAbInitio
+
+.. _ab_initio_spin_lsc_source:
+
+Ab Initio Spin-Mapping Linearized Semiclassical Example
+-------------------------------------------------------
+We also include the source code for the *ab initio* spin-mapping linearized semiclassical (spin-LSC) algorithm implemented in the module ``qclab.algorithms.spin_mapping_linearized_semiclassical``
+(class ``SpinMappingLinearizedSemiclassicalAbInitio``). It combines the *ab initio* mean-field algorithm with the focused sampling, force and estimators of spin-LSC (see :ref:`spin_lsc_source`).
+Each trajectory is focused on the supplied initial adiabatic wavefunction ``wf_adb``, which is normalized first and may be a superposition (see ``functions.sample_wf_db_focused``), so the sample is focused in the adiabatic basis, which Mannouch and Richardson suggest is advantageous for systems close to the Born–Oppenheimer limit (J. Chem. Phys. **153**, 194110, 2020).
+The zero-point energy correction to the force requires the gradients of all adiabatic states, which are therefore calculated at every update time step.
+A focused sample is a superposition of adiabatic states whose relative signs are set by the eigenvectors returned by the electronic-structure calculation before the dynamics start, so individual trajectories depend on that choice of signs; for an initial adiabatic state, converged trajectory averages do not.
+
+.. list-table:: *Ab initio* spin-LSC collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system, from the W-representation density matrix.
+   * - ``classical_energy``
+     - The classical energy of the system.
+   * - ``dm_adb``
+     - The adiabatic density matrix from the W-representation population and coherence estimators.
+   * - ``t``
+     - The time points of the simulation.
+
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/spin_mapping_linearized_semiclassical.py
+      :language: python
+      :linenos:
+      :pyobject: SpinMappingLinearizedSemiclassicalAbInitio
