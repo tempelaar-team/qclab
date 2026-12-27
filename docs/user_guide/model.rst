@@ -38,7 +38,8 @@ to the classical coordinate. This tensor is given by
 
 where :math:`\vert \alpha(q)\rangle` and :math:`\vert \beta(q)\rangle` are adiabatic states and :math:`\frac{\partial}{\partial q_{\xi}}` is the partial derivative with respect to the real-valued classical coordinate :math:`q_{\xi}`.
 The most obvious scenario where an adiabatic basis is required is for *ab initio* models where there is no global diabatic basis. Such a Model object is implemented in
-the ``qclab.models.AbInitio`` module.
+the ``qclab.models.AbInitio`` module. Its initial sampling requires the ``normal_mode`` constant to contain orthonormal, mass-weighted normal modes as columns,
+and the ``harmonic_frequency`` constant to contain the corresponding frequencies in Hartrees.
 
 
 The Model Class
