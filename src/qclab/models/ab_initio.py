@@ -2,6 +2,7 @@
 This module contains the Atomic Simulation Environment (ASE) Model class.
 """
 
+import logging
 import numpy as np
 from qclab.functions import (
     vectorize_ingredient,
@@ -17,6 +18,8 @@ from qclab.numerical_constants import (
     ANGSTROM_TO_BOHR,
 )
 import copy
+
+logger = logging.getLogger(__name__)
 
 
 class AbInitio(Model):
@@ -35,7 +38,10 @@ class AbInitio(Model):
             "atom_names": None,
             "calculator_args": {},
             "num_quantum_states": None,
-            "normal_mode": None,  # Unitless and normalilzed.
+            # Orthonormal eigenvectors of the mass-weighted Hessian (not Cartesian
+            # displacements), one per column in the order of harmonic_frequency. Rows
+            # are ordered by atom: x, y and z of the first atom, etc.
+            "normal_mode": None,
             "harmonic_frequency": None,  # In units of Hartrees.
             "energy_offset": 0,  # In units of Hartrees.
             "kBT": 0.00095,  # In units of Hartrees.
@@ -47,9 +53,10 @@ class AbInitio(Model):
     def _init_model(self, parameters, **kwargs):
         num_atoms = len(self.constants.atom_names)
         self.constants.num_classical_coordinates = num_atoms * 3
-        self.constants.classical_coordinate_mass = (
-            self.constants.atom_masses[np.newaxis] * np.ones((3, num_atoms))
-        ).flatten()
+        # Classical coordinates are ordered by atom: x, y and z of the first atom, etc.
+        self.constants.classical_coordinate_mass = np.repeat(
+            np.asarray(self.constants.atom_masses, dtype=float), 3
+        )
         self.constants.classical_coordinate_weight = np.ones(
             self.constants.num_classical_coordinates
         )
@@ -57,8 +64,21 @@ class AbInitio(Model):
         self.constants.finite_difference_delta = 1e-2
 
     def init_classical(self, parameters, **kwargs):
+        normal_modes = np.asarray(self.constants.normal_mode)
+        expected_shape = (
+            self.constants.num_classical_coordinates,
+            np.size(self.constants.harmonic_frequency),
+        )
+        if normal_modes.shape != expected_shape or not np.allclose(
+            normal_modes.T @ normal_modes, np.eye(expected_shape[1]), atol=1e-3
+        ):
+            message = (
+                "normal_mode must contain orthonormal, mass-weighted normal modes as "
+                f"columns, with shape {expected_shape}."
+            )
+            logger.error(message)
+            raise ValueError(message)
         # Temporarily set the masses to 1 for mass-weighted normal mode sampling.
-        normal_modes = self.constants.normal_mode
         constants_original = copy.deepcopy(self.constants)
         self.constants = Constants()
         # Set number of coordinates to number of normal modes.
@@ -85,12 +105,13 @@ class AbInitio(Model):
             self.constants.classical_coordinate_mass[np.newaxis],
             self.constants.classical_coordinate_weight[np.newaxis],
         )
-        # Convert back to Cartesian coordinates.
+        # Convert back to Cartesian coordinates, removing the mass weighting.
+        sqrt_mass = np.sqrt(constants_original.classical_coordinate_mass)
         q = (
-            np.einsum("tm, cm ->tc", q_normal_mode, normal_modes)
+            np.einsum("tm, cm ->tc", q_normal_mode, normal_modes) / sqrt_mass
             + constants_original.init_position
         )
-        p = np.einsum("tm, cm ->tc", p_normal_mode, normal_modes)
+        p = np.einsum("tm, cm ->tc", p_normal_mode, normal_modes) * sqrt_mass
         self.constants = constants_original
         z = qp_to_z(
             q,

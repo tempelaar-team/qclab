@@ -38,28 +38,40 @@ def _make_sim(model, sim_settings, algorithm=None):
     return sim
 
 
-def _collect_state_consistency(sim, state, parameters):
+def _make_collect_state_consistency(errors):
     """
-    Test-only collect task recording how far the stored active-surface energy and
-    wavefunction are from a fresh diagonalization at the current classical coordinates.
+    Make a test-only collect Task that appends to ``errors`` how far the stored
+    active-surface energy and wavefunction are from a fresh diagonalization at the
+    current classical coordinates, as the largest deviation over the batch. The
+    deviations are kept out of the Data object, which divides collected values by the
+    number of trajectories.
     """
-    h_q, _ = sim.model.get("h_q")
-    h_qc, _ = sim.model.get("h_qc")
-    h_q_tot = h_q(sim.model, parameters, batch_size=sim.settings.batch_size) + h_qc(
-        sim.model, parameters, z=state["z"]
-    )
-    eigvals, eigvecs = np.linalg.eigh(h_q_tot)
-    traj_inds = np.arange(sim.settings.batch_size)
-    active = state["act_surf_ind"]
-    eigval_error = np.abs(
-        state["eigvals"][traj_inds, active] - eigvals[traj_inds, active]
-    ).max()
-    overlap = np.abs(
-        np.sum(np.conj(state["act_surf_wf"]) * eigvecs[traj_inds, :, active], axis=1)
-    )
-    state["output_dict"]["eigval_error"] = eigval_error
-    state["output_dict"]["act_surf_wf_error"] = np.abs(overlap - 1.0).max()
-    return state, parameters
+
+    def collect_state_consistency(sim, state, parameters):
+        h_q, _ = sim.model.get("h_q")
+        h_qc, _ = sim.model.get("h_qc")
+        h_q_tot = h_q(sim.model, parameters, batch_size=sim.settings.batch_size) + h_qc(
+            sim.model, parameters, z=state["z"]
+        )
+        eigvals, eigvecs = np.linalg.eigh(h_q_tot)
+        traj_inds = np.arange(sim.settings.batch_size)
+        act_surf_ind = state["act_surf_ind"]
+        overlap = np.abs(
+            np.sum(
+                np.conj(state["act_surf_wf"]) * eigvecs[traj_inds, :, act_surf_ind],
+                axis=1,
+            )
+        )
+        errors["eigval"].append(
+            np.abs(
+                state["eigvals"][traj_inds, act_surf_ind]
+                - eigvals[traj_inds, act_surf_ind]
+            ).max()
+        )
+        errors["act_surf_wf"].append(np.abs(overlap - 1.0).max())
+        return state, parameters
+
+    return collect_state_consistency
 
 
 def test_msmash_population_estimator():
@@ -78,8 +90,111 @@ def test_msmash_population_estimator():
     )
     np.testing.assert_allclose(dm_db[0, 0, 0].real, 1.0, rtol=0.0, atol=1e-10)
     np.testing.assert_allclose(
-        functions.calc_alpha_n_mash(2), 2.0, rtol=0.0, atol=1e-12
+        functions.calc_alpha_n_msmash(2), 2.0, rtol=0.0, atol=1e-12
     )
+
+
+def _householder(wf_db):
+    """
+    Return the Householder reflection U with U e_k equal to the normalized wf_db up to
+    a global phase, with k its largest-population component, as used by
+    functions.sample_wf_db_focused. The columns of U are the basis in which the sample
+    is focused.
+    """
+    wf_db = wf_db / np.linalg.norm(wf_db)
+    focused_ind = int(np.argmax(np.abs(wf_db) ** 2))
+    reflection_vec = -wf_db * np.exp(-1j * np.angle(wf_db[focused_ind]))
+    reflection_vec[focused_ind] += 1.0
+    unitary = np.identity(len(wf_db), dtype=complex) - 2.0 * np.outer(
+        reflection_vec, reflection_vec.conj()
+    ) / np.vdot(reflection_vec, reflection_vec)
+    return unitary, focused_ind
+
+
+def _focusing_basis_populations(dm_db, wf_db):
+    """
+    Return the populations of dm_db in the basis in which a sample of wf_db is
+    focused, and the index of the basis vector along wf_db.
+    """
+    unitary, focused_ind = _householder(wf_db)
+    return np.diag(unitary.conj().T @ dm_db @ unitary).real, focused_ind
+
+
+def test_msmash_focused_sampling_superposition():
+    """
+    Verify that focused sampling with the MSMASH squared magnitudes, for unnormalized
+    real and complex superpositions that differ between the trajectories of a batch,
+    gives normalized samples, a MASH population of exactly one for each trajectory's
+    own superposition and zero for every other vector of the basis in which its sample
+    is focused, and a result that does not depend on the normalization of the input.
+    """
+    rng = np.random.default_rng(5)
+    for num_states in (2, 3, 7):
+        alpha_n = functions.calc_alpha_n_msmash(num_states)
+        sq_magnitude_focused = 1.0 / num_states + (num_states - 1) / (
+            alpha_n * num_states
+        )
+        sq_magnitude_other = (alpha_n - 1.0) / (alpha_n * num_states)
+        for is_complex in (False, True):
+            num_trajs = 20
+            wf_db = rng.normal(size=(num_trajs, num_states)).astype(complex)
+            if is_complex:
+                wf_db = wf_db + 1j * rng.normal(size=(num_trajs, num_states))
+            wf_db_normalized = wf_db / np.linalg.norm(wf_db, axis=1, keepdims=True)
+            scale = rng.uniform(0.5, 3.0, size=(num_trajs, 1))
+            seeds = np.arange(num_trajs)
+            sampled = functions.sample_wf_db_focused(
+                scale * wf_db_normalized,
+                seeds,
+                sq_magnitude_focused,
+                sq_magnitude_other,
+            )
+            sampled_normalized = functions.sample_wf_db_focused(
+                wf_db_normalized, seeds, sq_magnitude_focused, sq_magnitude_other
+            )
+            np.testing.assert_allclose(
+                sampled, sampled_normalized, rtol=0.0, atol=1e-13
+            )
+            np.testing.assert_allclose(
+                np.linalg.norm(sampled, axis=1), 1.0, rtol=0.0, atol=1e-14
+            )
+            for traj in range(num_trajs):
+                dm_db = alpha_n * np.outer(sampled[traj], sampled[traj].conj()) + (
+                    1.0 - alpha_n
+                ) / num_states * np.identity(num_states)
+                populations, focused_ind = _focusing_basis_populations(
+                    dm_db, wf_db_normalized[traj]
+                )
+                expected = np.zeros(num_states)
+                expected[focused_ind] = 1.0
+                np.testing.assert_allclose(populations, expected, rtol=0.0, atol=1e-13)
+
+
+@pytest.mark.parametrize("model_name", ["SpinBoson", "HolsteinLattice"])
+def test_msmash_superposition_start(model_name):
+    """
+    Verify that MSMASH started from an unnormalized complex superposition gives, at
+    t = 0, a MASH population of exactly one for that superposition and zero for every
+    other vector of the basis in which the sample is focused, through the Algorithm's
+    own initialization Tasks.
+    """
+    model_class = {"SpinBoson": SpinBoson, "HolsteinLattice": HolsteinLattice}[
+        model_name
+    ]
+    sim_settings = dict(model_sim_settings[model_name])
+    sim_settings.update(num_trajs=10, batch_size=10, tmax=0.1)
+    sim = _make_sim(model_class(model_settings[model_name]), sim_settings)
+    num_states = sim.model.constants.num_quantum_states
+    rng = np.random.default_rng(7)
+    wf_db = rng.normal(size=num_states) + 1j * rng.normal(size=num_states)
+    sim.initial_state["wf_db"] = 2.5 * wf_db / np.linalg.norm(wf_db)
+    data = serial_driver(sim)
+    populations, focused_ind = _focusing_basis_populations(
+        data.data_dict["dm_db"][0], wf_db
+    )
+    expected = np.zeros(num_states)
+    expected[focused_ind] = 1.0
+    np.testing.assert_allclose(populations, expected, rtol=0.0, atol=1e-12)
 
 
 def test_msmash_state_consistency_after_hops():
@@ -92,12 +207,13 @@ def test_msmash_state_consistency_after_hops():
         SpinBoson(model_settings[model_name]),
         {**model_sim_settings[model_name], "dt_collect": 0.01},
     )
+    errors = {"eigval": [], "act_surf_wf": []}
     sim.algorithm.collect_recipe = sim.algorithm.collect_recipe + [
-        _collect_state_consistency
+        _make_collect_state_consistency(errors)
     ]
-    data = serial_driver(sim)
-    assert np.max(data.data_dict["eigval_error"]) < 1e-10
-    assert np.max(data.data_dict["act_surf_wf_error"]) < 1e-10
+    serial_driver(sim)
+    assert np.max(errors["eigval"]) < 1e-10
+    assert np.max(errors["act_surf_wf"]) < 1e-10
 
 
 def test_msmash_complex_avoided_crossing():
@@ -269,3 +385,59 @@ def test_msmash_physical_momentum_reversal_ingredient():
         dm_db.append(data.data_dict["dm_db"])
     assert num_calls[0] > 0
     np.testing.assert_allclose(dm_db[1], dm_db[0], rtol=0.0, atol=1e-10)
+
+
+def _run_total_energy(monkeypatch, rescale):
+    """
+    Run MSMASH on the spin-boson Model and return, over the trajectories that hopped,
+    the largest deviation of the total energy (classical plus quantum) from its initial
+    value, and the number of those trajectories. Without rescaling, the hop Task leaves
+    the classical coordinates unchanged.
+    """
+    if not rescale:
+        update_z_hop_msmash = update_tasks.update_z_hop_msmash
+
+        def update_z_hop_without_rescaling(sim, state, parameters, **kwargs):
+            z_traj = state["z_traj"].copy()
+            state, parameters = update_z_hop_msmash(sim, state, parameters, **kwargs)
+            state["z_traj"] = z_traj
+            return state, parameters
+
+        monkeypatch.setattr(
+            update_tasks, "update_z_hop_msmash", update_z_hop_without_rescaling
+        )
+    total_energy = []
+    act_surf_ind = []
+
+    def collect_total_energy(sim, state, parameters):
+        total_energy.append(state["classical_energy"] + state["quantum_energy"])
+        act_surf_ind.append(state["act_surf_ind"].copy())
+        return state, parameters
+
+    model_name = "SpinBoson"
+    sim = _make_sim(
+        SpinBoson(model_settings[model_name]),
+        {**model_sim_settings[model_name], "dt_collect": 0.01},
+    )
+    sim.algorithm.collect_recipe = sim.algorithm.collect_recipe + [collect_total_energy]
+    serial_driver(sim)
+    total_energy = np.array(total_energy)
+    act_surf_ind = np.array(act_surf_ind)
+    hopped = np.any(act_surf_ind != act_surf_ind[0], axis=0)
+    energy_drift = np.max(np.abs(total_energy - total_energy[0]), axis=0)
+    return np.max(energy_drift[hopped], initial=0.0), np.sum(hopped)
+
+
+@pytest.mark.parametrize("rescale", [True, False])
+def test_msmash_total_energy_conserved_through_hops(monkeypatch, rescale):
+    """
+    The total energy (classical plus active-surface quantum energy) of trajectories that
+    hop is conserved to the accuracy of the integrator, because each hop rescales the
+    physical momentum; without the rescaling, it is not.
+    """
+    energy_drift, num_hopped = _run_total_energy(monkeypatch, rescale)
+    assert num_hopped > 0
+    if rescale:
+        assert energy_drift < 1e-2
+    else:
+        assert energy_drift > 1e-1

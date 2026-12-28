@@ -1113,28 +1113,48 @@ def _bisect_root(calc_value, sign_zero, gamma_lower, gamma_upper, threshold):
     return gamma_mid, False
 
 
-def calc_alpha_n_mash(num_states):
+def calc_alpha_n_msmash(num_states):
     """
-    Population-estimator scaling factor of multi-state MASH,
+    Population-estimator scaling factor of MSMASH,
 
     .. math::
         \\alpha_N = (N - 1) / (H_N - 1),
 
-    where :math:`H_N` is the N-th harmonic number (Runeson and Manolopoulos, J. Chem. Phys.
-    159, 094115, 2023).
+    where :math:`H_N` is the N-th harmonic number (Runeson and Manolopoulos,
+    J. Chem. Phys. 159, 094115, 2023).
 
-    .. rubric:: Args
-
+    Parameters
+    ----------
     num_states : int
         Number of quantum states N.
 
-    .. rubric:: Returns
-
+    Returns
+    -------
     alpha_n : float
         Scaling factor :math:`\\alpha_N`.
     """
     harmonic_number = np.sum(1.0 / np.arange(1, num_states + 1))
     return (num_states - 1) / (harmonic_number - 1)
+
+
+def calc_gamma_w(num_states):
+    """
+    Zero-point energy parameter of the W representation,
+
+    .. math::
+        \\gamma_{\\mathrm{W}} = \\frac{2}{N}\\left(\\sqrt{N+1} - 1\\right).
+
+    Parameters
+    ----------
+    num_states : int
+        Number of quantum states N.
+
+    Returns
+    -------
+    gamma_w : float
+        Zero-point energy parameter :math:`\\gamma_{\\mathrm{W}}`.
+    """
+    return (2 / num_states) * (np.sqrt(num_states + 1) - 1)
 
 
 def slice_parameters(parameters: dict, inds, batch_size: int):
@@ -1300,56 +1320,74 @@ def calc_resc_dir_z_msmash(
     return calc_z_physical_position_component(resc_dir_z, physical_z_conj_matrix)
 
 
-def sample_wf_db_focused_msmash(num_states, wf_db, seeds):
+def sample_wf_db_focused(wf_db, seeds, sq_magnitude_focused, sq_magnitude_other):
     """
-    Default focused (spin-mapping) sampling of the diabatic wavefunction. The
-    populated state is the largest-population component of the supplied wavefunction;
-    its squared magnitudes are set so the MASH population estimator gives
-    :math:`\\Phi_{\\mathrm{init}}(0) = 1`,
+    Focused sampling on the supplied diabatic wavefunction of each trajectory.
 
-    .. math::
-        |c_{\\mathrm{init}}|^2 = 1/N + (N - 1) / (\\alpha_N N), \\qquad
-        |c_{\\zeta}|^2 = (\\alpha_N - 1) / (\\alpha_N N)\\ \\ (\\zeta \\neq \\mathrm{init}),
+    The supplied wavefunction :math:`\\psi` is normalized first. In a basis that
+    contains :math:`\\psi` as its basis vector :math:`e_{\\zeta'}`, with
+    :math:`\\zeta'` the largest-population component of :math:`\\psi`, the focused
+    component gets the squared magnitude ``sq_magnitude_focused`` and every other
+    component ``sq_magnitude_other``; each component gets a uniform random phase
+    drawn from the trajectory's seed. The sample is then transformed to the
+    diabatic basis with the Householder reflection that maps :math:`e_{\\zeta'}`
+    onto :math:`\\psi` (up to a global phase) and leaves every vector orthogonal
+    to both unchanged, so the other basis vectors stay as close as possible to the
+    diabatic basis. If :math:`\\psi` is a diabatic basis state, no transformation
+    is applied.
 
-    with :math:`\\alpha_N = (N - 1) / (H_N - 1)`; each state then gets a random global
-    phase drawn from the per-trajectory seed. A Model whose populated initial state is
-    not the largest-population component of the supplied wavefunction overrides this by
-    providing the ``sample_wf_db_msmash`` Ingredient (see initialize_wf_db_msmash).
+    Focused sampling depends on the basis: for N > 2, the result for a
+    superposition depends on the choice of the other basis vectors, here those
+    closest to the diabatic basis.
 
     Parameters
     ----------
-    num_states : int
-        Number of quantum states N.
     wf_db : ndarray of shape (B, N), dtype=complex128
-        Supplied diabatic state; its first-trajectory argmax sets the focused index.
+        Supplied diabatic wavefunction of each trajectory.
     seeds : ndarray of shape (B,), dtype=int
         Per-trajectory random seeds.
+    sq_magnitude_focused : float
+        Squared magnitude of the focused component.
+    sq_magnitude_other : float
+        Squared magnitude of the other components.
 
     Returns
     -------
-    ndarray of shape (B, N), dtype=complex128
+    sampled_wf_db : ndarray of shape (B, N), dtype=complex128
         Sampled focused diabatic wavefunction.
 
     Notes
     -----
-    * B = number of trajectories (rows of the supplied wavefunction)
-    * N = num_states (number of quantum states)
+    * B = number of trajectories
+    * N = number of quantum states
     """
-    wf_db = np.asarray(wf_db).reshape(-1, num_states)
-    batch_size = wf_db.shape[0]
-    init_state_ind = int(np.argmax(np.abs(wf_db[0]) ** 2))
-    alpha_n = calc_alpha_n_mash(num_states)
-    sq_magnitudes = np.full(num_states, (alpha_n - 1) / (alpha_n * num_states))
-    sq_magnitudes[init_state_ind] = 1.0 / num_states + (num_states - 1) / (
-        alpha_n * num_states
-    )
-    sampled_wf_db = np.empty((batch_size, num_states), dtype=complex)
-    for traj_ind in range(batch_size):
-        rng = np.random.default_rng(int(seeds[traj_ind]))
+    wf_db = np.asarray(wf_db)
+    num_states = wf_db.shape[-1]
+    wf_db = wf_db.reshape(-1, num_states)
+    wf_db = wf_db / np.linalg.norm(wf_db, axis=-1, keepdims=True)
+    sampled_wf_db = np.empty((len(seeds), num_states), dtype=complex)
+    for traj_ind, seed in enumerate(seeds):
+        focused_ind = int(np.argmax(np.abs(wf_db[traj_ind]) ** 2))
+        sq_magnitudes = np.full(num_states, sq_magnitude_other)
+        sq_magnitudes[focused_ind] = sq_magnitude_focused
+        rng = np.random.default_rng(int(seed))
         phase = rng.uniform(0.0, 2.0 * np.pi, num_states)
-        sampled_wf_db[traj_ind] = (np.cos(phase) + 1j * np.sin(phase)) * np.sqrt(
-            sq_magnitudes
-        )
+        sampled_focused = (np.cos(phase) + 1j * np.sin(phase)) * np.sqrt(sq_magnitudes)
+        if np.count_nonzero(wf_db[traj_ind]) == 1:
+            # A diabatic basis state needs no transformation.
+            sampled_wf_db[traj_ind] = sampled_focused
+        else:
+            # Householder reflection mapping e_zeta' onto psi, with the phase of
+            # psi chosen so that its focused component is real and positive.
+            wf_phased = wf_db[traj_ind] * np.exp(
+                -1j * np.angle(wf_db[traj_ind, focused_ind])
+            )
+            reflection_vec = -wf_phased
+            reflection_vec[focused_ind] += 1.0
+            sampled_wf_db[traj_ind] = sampled_focused - 2.0 * reflection_vec * (
+                np.vdot(reflection_vec, sampled_focused)
+                / np.vdot(reflection_vec, reflection_vec)
+            )
     return sampled_wf_db
 
 

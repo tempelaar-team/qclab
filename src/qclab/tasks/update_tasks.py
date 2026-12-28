@@ -1820,6 +1820,126 @@ def update_h_q_tot(
     return state, parameters
 
 
+def update_phase_adb(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    phase_adb_name: str = "phase_adb",
+    eigvals_name: str = "eigvals",
+):
+    """
+    Updates the accumulated phase of each adiabatic state.
+
+    The phase is the time integral of the eigenvalue. Each update time step contributes
+    the eigenvalue at its end multiplied by the update time step.
+
+    Optional Keyword Arguments
+    --------------------------
+    phase_adb_name:
+        Name of the accumulated phases in the State object.
+    eigvals_name:
+        Name of the eigenvalues in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.settings.dt_update: float
+        Update time step.
+
+    Reads
+    -----
+    state[phase_adb_name]: ndarray of shape (B, N), dtype=float64
+        Accumulated phase of each adiabatic state.
+    state[eigvals_name]: ndarray of shape (B, N), dtype=float64
+        Eigenvalues of the total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[phase_adb_name]: ndarray of shape (B, N), dtype=float64
+        Updated accumulated phase of each adiabatic state.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state[phase_adb_name] = (
+        state[phase_adb_name] + state[eigvals_name] * sim.settings.dt_update
+    )
+    return state, parameters
+
+
+def update_h_q_tot_branch_pair(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    h_q_name: str = "h_q",
+    h_q_tot_branch_pair_name: str = "h_q_tot_branch_pair",
+):
+    """
+    Updates the total Hamiltonian of the quantum subsystem of each branch pair.
+
+    The quantum–classical interaction Hamiltonian is evaluated at the average of the
+    classical coordinates of the two branches. The quantum Hamiltonian is taken to be
+    the same for all branches of a trajectory.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    h_q_name:
+        Name of the quantum Hamiltonian in the State object.
+    h_q_tot_branch_pair_name:
+        Name of the total quantum Hamiltonian of the branch pairs in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states.
+
+    Ingredients
+    -----------
+    h_qc:
+        Quantum–classical interaction Hamiltonian.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[h_q_name]: ndarray of shape (B, N, N), dtype=complex128
+        Quantum Hamiltonian.
+
+    Writes
+    ------
+    state[h_q_tot_branch_pair_name]: ndarray of shape (P, N, N), dtype=complex128
+        Total quantum Hamiltonian (quantum plus quantum–classical) of each branch pair.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * P = (B // N) * N * (N - 1) // 2, the number of branch pairs in the batch
+    * The batch is ordered by trajectory, with the N branches of each trajectory
+      consecutive and in the order of their initial active surface.
+    * Branch pairs are ordered as in ``np.triu_indices(N, 1)``.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    num_branches = num_states
+    num_trajs = sim.settings.batch_size // num_branches
+    branch_ind_1, branch_ind_2 = np.triu_indices(num_branches, 1)
+    z = state[z_name].reshape((num_trajs, num_branches, -1))
+    z_branch_pair = 0.5 * (z[:, branch_ind_1] + z[:, branch_ind_2])
+    z_branch_pair = z_branch_pair.reshape((num_trajs * len(branch_ind_1), z.shape[-1]))
+    h_q = state[h_q_name].reshape((num_trajs, num_branches, num_states, num_states))
+    h_q_branch_pair = h_q[:, branch_ind_1].reshape((-1, num_states, num_states))
+    h_qc, _ = sim.model.get("h_qc")
+    state[h_q_tot_branch_pair_name] = h_q_branch_pair + h_qc(
+        sim.model, parameters, z=z_branch_pair
+    )
+    return state, parameters
+
+
 def update_z_rk4_k123(
     sim: Simulation,
     state: dict,
@@ -1997,6 +2117,73 @@ def update_dm_db_wf(
     wf_db = state[wf_db_name]
     state[dm_db_name] = np.einsum(
         "ti,tj->tij", wf_db, np.conj(wf_db), optimize="greedy"
+    )
+    return state, parameters
+
+
+def update_dm_db_wf_affine(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    dm_db_name: str = "dm_db",
+    dm_db_scale_name: str = "dm_db_scale",
+    dm_db_shift_name: str = "dm_db_shift",
+):
+    """
+    Updates the diabatic density matrix as an affine function of the outer product of
+    the wavefunction,
+
+    .. math::
+        \\rho_{\\zeta\\zeta'} = a\\, c_{\\zeta} c_{\\zeta'}^{*}
+            + b\\, \\delta_{\\zeta\\zeta'},
+
+    with :math:`c` the diabatic wavefunction and the scale :math:`a` and shift
+    :math:`b` set by the Algorithm, through a Task that writes them to the State object
+    before this one.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name of the diabatic wavefunction in the State object.
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+    dm_db_scale_name:
+        Name of the scale of the outer product in the State object.
+    dm_db_shift_name:
+        Name of the shift along the identity in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Wavefunction coefficients in the diabatic basis.
+    state[dm_db_scale_name]: float
+        Scale of the outer product.
+    state[dm_db_shift_name]: float
+        Shift along the identity.
+
+    Writes
+    ------
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix elements in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state, parameters = update_dm_db_wf(
+        sim, state, parameters, wf_db_name=wf_db_name, dm_db_name=dm_db_name
+    )
+    num_states = sim.model.constants.num_quantum_states
+    state[dm_db_name] = (
+        state[dm_db_scale_name] * state[dm_db_name]
+        + np.eye(num_states)[None, :, :] * state[dm_db_shift_name]
     )
     return state, parameters
 
@@ -2263,6 +2450,50 @@ def update_quantum_energy_act_surf(
     return state, parameters
 
 
+def update_quantum_energy_dm(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_name: str = "dm_db",
+    h_q_tot_name: str = "h_q_tot",
+    quantum_energy_name: str = "quantum_energy",
+):
+    """
+    Updates the quantum energy w.r.t. the density matrix.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+    h_q_tot_name:
+        Name of the total Hamiltonian of the quantum subsystem in the State object.
+        (``h_q + h_qc``)
+    quantum_energy_name:
+        Name under which to store the quantum energy in the State object.
+
+    Reads
+    -----
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix elements in the diabatic basis.
+    state[h_q_tot_name]: ndarray of shape (B, N, N), dtype=complex128
+        Total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[quantum_energy_name]: ndarray of shape (B,) dtype=float64
+        Quantum energy in each trajectory.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    state[quantum_energy_name] = np.real(
+        np.einsum("tij,tji->t", state[dm_db_name], state[h_q_tot_name])
+    )
+    return state, parameters
+
+
 def update_dm_db_fssh(
     sim: Simulation,
     state: dict,
@@ -2357,6 +2588,189 @@ def update_dm_db_fssh(
     return state, parameters
 
 
+def update_dm_db_cfssh(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    act_surf_ind_name: str = "act_surf_ind",
+    act_surf_wf_name: str = "act_surf_wf",
+    dm_adb_0_name: str = "dm_adb_0",
+    phase_adb_name: str = "phase_adb",
+    eigvecs_branch_pair_name: str = "eigvecs_branch_pair",
+    physical_z_conj_matrix_name: str = "physical_z_conj_matrix",
+    dm_db_name: str = "dm_db",
+):
+    """
+    Updates the diabatic density matrix for C-FSSH.
+
+    .. math::
+
+        \\hat{\\rho} = \\sum_{\\alpha} \\rho_{0,\\alpha\\alpha}
+            \\vert a_{\\alpha} \\rangle\\langle a_{\\alpha} \\vert
+            + \\sum_{\\alpha < \\beta} \\left( \\rho_{0,\\alpha\\beta}
+            \\delta_{\\alpha a_{\\alpha}} \\delta_{\\beta a_{\\beta}} F_{\\alpha\\beta}
+            e^{-i(\\phi_{\\alpha} - \\phi_{\\beta})}
+            \\vert \\alpha \\rangle\\langle \\beta \\vert + \\mathrm{H.c.} \\right)
+
+    Here, :math:`\\rho_{0}` is the initial adiabatic density matrix, :math:`a_{\\alpha}`
+    is the active surface of branch :math:`\\alpha`, and :math:`\\phi_{\\alpha}` is the
+    accumulated phase of adiabatic state :math:`\\alpha` in branch :math:`\\alpha`. In
+    the second term, the adiabatic states are those of the branch pair. The overlap of
+    the classical wavepackets of the two branches is
+
+    .. math::
+
+        F_{\\alpha\\beta} = \\exp\\left( -\\frac{1}{2} \\sum_{\\xi}
+            \\vert \\Delta p_{\\xi} \\Delta q_{\\xi} \\vert \\right),
+
+    with :math:`\\Delta q_{\\xi}` and :math:`\\Delta p_{\\xi}` the differences of the
+    physical positions and momenta. This is the parameter-free form of Bondarenko &
+    Tempelaar, J. Chem. Phys. 2023, 158 (5), 054117,
+    https://doi.org/10.1063/5.0135456. For a Model not defined in a physical basis, the
+    components of these differences along each of the Model's classical coordinates are
+    used. The overlap depends on the choice of classical coordinates: it changes if
+    these are replaced by linear combinations of them.
+
+    The term of a branch pair is stored with its first branch. All terms are multiplied
+    by the number of branches, which simplifies the subsequent averaging.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    act_surf_ind_name:
+        Name of the active surface index in the State object.
+    act_surf_wf_name:
+        Name of the active surface wavefunction in the State object.
+    dm_adb_0_name:
+        Name of the initial adiabatic density matrix in the State object.
+    phase_adb_name:
+        Name of the accumulated phases in the State object.
+    eigvecs_branch_pair_name:
+        Name of the eigenvectors of the branch pairs in the State object.
+    physical_z_conj_matrix_name:
+        Name of the physical z-conjugation matrix in the State object.
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[act_surf_ind_name]: ndarray of shape (B,), dtype=int
+        Active surface index in each branch.
+    state[act_surf_wf_name]: ndarray of shape (B, N), dtype=complex128
+        Wavefunction of the active surface in each branch.
+    state[dm_adb_0_name]: ndarray of shape (B, N, N), dtype=complex128
+        Initial density matrix in the adiabatic basis.
+    state[phase_adb_name]: ndarray of shape (B, N), dtype=float64
+        Accumulated phase of each adiabatic state.
+    state[eigvecs_branch_pair_name]: ndarray of shape (P, N, N), dtype=complex128
+        Eigenvectors of the total quantum Hamiltonian of each branch pair.
+    state[physical_z_conj_matrix_name]: ndarray of shape (C, C), dtype=complex128
+        Physical z-conjugation matrix.
+
+    Writes
+    ------
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * P = (B // N) * N * (N - 1) // 2, the number of branch pairs in the batch
+    * The batch is ordered by trajectory, with the N branches of each trajectory
+      consecutive and in the order of their initial active surface.
+    * Branch pairs are ordered as in ``np.triu_indices(N, 1)``.
+    * The gauge of the branch-pair eigenvectors must be continued from the initial
+      eigenvectors, which define the phases of the initial density matrix.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    num_branches = num_states
+    batch_size = sim.settings.batch_size
+    num_trajs = batch_size // num_branches
+    act_surf_ind = state[act_surf_ind_name].reshape((num_trajs, num_branches))
+    act_surf_wf = state[act_surf_wf_name]
+    # The initial density matrix is the same for all branches of a trajectory.
+    dm_adb_0 = state[dm_adb_0_name][::num_branches]
+    physical_z_conj_matrix = state[physical_z_conj_matrix_name]
+    # Calculate the populations.
+    branch_weights = np.real(np.einsum("tbb->tb", dm_adb_0)).flatten()
+    dm_db = np.einsum(
+        "t,ti,tj->tij",
+        branch_weights,
+        act_surf_wf,
+        np.conj(act_surf_wf),
+        optimize="greedy",
+    ).reshape((num_trajs, num_branches, num_states, num_states))
+    # Calculate the overlap of the classical wavepackets of each branch pair.
+    branch_ind_1, branch_ind_2 = np.triu_indices(num_branches, 1)
+    z = state[z_name].reshape((num_trajs, num_branches, -1))
+    z_diff = z[:, branch_ind_1] - z[:, branch_ind_2]
+    z_diff_physical_position = functions.calc_z_physical_position_component(
+        z_diff, physical_z_conj_matrix
+    )
+    z_diff_physical_momentum = functions.calc_z_physical_momentum_component(
+        z_diff, physical_z_conj_matrix
+    )
+    # The product of the physical position and momentum differences is twice the product
+    # of the magnitudes of the corresponding components of z, which cancels the
+    # prefactor of 1/2.
+    wavepacket_overlap = np.exp(
+        -np.sum(
+            np.abs(z_diff_physical_position) * np.abs(z_diff_physical_momentum), axis=-1
+        )
+    )
+    # Calculate the coherences.
+    on_init_surf_bool = act_surf_ind == np.arange(num_branches)
+    phase_adb_branch = np.einsum(
+        "tbb->tb",
+        state[phase_adb_name].reshape((num_trajs, num_branches, num_states)),
+    )
+    coherence = (
+        dm_adb_0[:, branch_ind_1, branch_ind_2]
+        * (on_init_surf_bool[:, branch_ind_1] & on_init_surf_bool[:, branch_ind_2])
+        * wavepacket_overlap
+        * np.exp(
+            -1j
+            * (phase_adb_branch[:, branch_ind_1] - phase_adb_branch[:, branch_ind_2])
+        )
+    )
+    num_branch_pairs = len(branch_ind_1)
+    eigvecs_branch_pair = state[eigvecs_branch_pair_name].reshape(
+        (num_trajs, num_branch_pairs, num_states, num_states)
+    )
+    # Branch indices repeat across pairs, so accumulate pair by pair.
+    for branch_pair_ind in range(num_branch_pairs):
+        dm_db_branch_pair = np.einsum(
+            "t,ti,tj->tij",
+            coherence[:, branch_pair_ind],
+            eigvecs_branch_pair[:, branch_pair_ind, :, branch_ind_1[branch_pair_ind]],
+            np.conj(
+                eigvecs_branch_pair[
+                    :, branch_pair_ind, :, branch_ind_2[branch_pair_ind]
+                ]
+            ),
+            optimize="greedy",
+        )
+        dm_db[:, branch_ind_1[branch_pair_ind]] += dm_db_branch_pair + np.conj(
+            np.swapaxes(dm_db_branch_pair, -1, -2)
+        )
+    # This reweighting by the number of branches simplifies the subsequent averaging.
+    state[dm_db_name] = num_branches * dm_db.reshape(
+        (batch_size, num_states, num_states)
+    )
+    return state, parameters
+
+
 def update_adb_connection(
     sim: Simulation,
     state: dict,
@@ -2368,6 +2782,7 @@ def update_adb_connection(
     derivative_coupling_dzc_name: str = "derivative_coupling_dzc",
     wf_overlaps_name: str = "aip_wf_overlaps",
     update_derivative_coupling: bool = False,
+    gauge_signs_adb_name: str = "gauge_signs_adb",
 ):
     """
     Updates the adiabatic connection matrix.
@@ -2387,7 +2802,13 @@ def update_adb_connection(
 
     and :math:`U` is a matrix of adiabatic states (column vectors).
 
-    Updates the derivative coupling if needed.
+    If ``use_wf_overlaps_for_adb_connection`` is True and wavefunction overlaps are
+    present, the adiabatic connection follows from the overlaps by finite difference.
+    Otherwise it follows from the derivative coupling tensor, which is calculated if
+    absent or if ``update_derivative_coupling`` is True. A newly calculated derivative
+    coupling tensor is brought into the tracked gauge (see
+    ``update_wf_overlaps_gauge``). Wavefunction overlaps must already be in the tracked
+    gauge.
 
     Optional Keyword Arguments
     --------------------------
@@ -2401,51 +2822,67 @@ def update_adb_connection(
         Name of the quantum-classical force in the State object.
     derivative_coupling_dzc_name:
         Name of the derivative coupling tensor in the State object.
-    use_wf_overlaps:
-        Boolean indicating if the wavefunction overlaps should be used to construct
-        the adiabatic connection.
     wf_overlaps_name:
         Name of the wavefunction overlaps in the State object.
+    update_derivative_coupling:
+        If True, recalculates the derivative coupling tensor when the adiabatic
+        connection follows from it.
+    gauge_signs_adb_name:
+        Name of the adiabatic gauge signs in the State object.
 
     Constants and Settings
     ----------------------
+    sim.settings.dt_update: float
+        Update time step.
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
     sim.algorithm.settings.use_wf_overlaps_for_adb_connection: bool, default: False
         If True, uses a finite difference formula to construct the adiabatic connection
-        from wavefunction overlaps. If False, uses the derivative coupling.
+        from wavefunction overlaps. If False, uses the derivative coupling tensor.
 
     Ingredients
     -----------
-    adb_connection:
-        Adiabatic connection matrix.
     derivative_coupling_dzc:
-        Derivative coupling matrix.
+        Derivative coupling tensor, through ``update_derivative_coupling_dzc``.
 
     Reads
     -----
     state[z_name]: ndarray of shape (B, C), dtype=complex128
         Complex-valued classical coordinates.
-    state[wf_overlaps_name]: ndarray of shape (B, N, N), dtype=float64
-        Wavefunction overlaps.
+    state[classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Classical force.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum-classical force.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128 (optional)
+        Derivative coupling tensor.
+    state[wf_overlaps_name]: ndarray of shape (B, M, M), dtype=float64 (optional)
+        Wavefunction overlaps in the tracked gauge, of which the first N states are
+        used.
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64 (optional)
+        Adiabatic gauge signs, applied to a newly calculated derivative coupling tensor.
 
     Writes
     ------
     state[adb_connection_name]: ndarray of shape (B, N, N), dtype=complex128
         Adiabatic connection.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128
+        Derivative coupling tensor in the tracked gauge, if newly calculated.
 
     Notes
     -----
     * B = sim.settings.batch_size
     * N = sim.model.constants.num_quantum_states
     * C = sim.model.constants.num_classical_coordinates
+    * M >= N is the number of states in the wavefunction overlaps.
     """
 
-    use_wf_overlaps = sim.algorithm.settings.use_wf_overlaps_for_adb_connection
+    use_wf_overlaps = sim.algorithm.settings.get(
+        "use_wf_overlaps_for_adb_connection", False
+    )
 
     if wf_overlaps_name in state.keys() and use_wf_overlaps:
-        state, parameters = update_wf_overlaps_gauge(
-            sim, state, parameters, wf_overlaps_name=wf_overlaps_name
-        )
-        A = state[wf_overlaps_name]
+        num_quantum_states = sim.model.constants.num_quantum_states
+        A = state[wf_overlaps_name][:, :num_quantum_states, :num_quantum_states]
         state[adb_connection_name] = (1 / (2 * sim.settings.dt_update)) * (
             A - np.transpose(A, axes=(0, 2, 1))
         )
@@ -2469,11 +2906,8 @@ def update_adb_connection(
                 sim,
                 state,
                 parameters,
-                wf_overlaps_name=wf_overlaps_name,
                 derivative_coupling_dzc_name=derivative_coupling_dzc_name,
-            )
-            state, parameters = update_wf_overlaps_gauge(
-                sim, state, parameters, wf_overlaps_name=wf_overlaps_name
+                gauge_signs_adb_name=gauge_signs_adb_name,
             )
             derivative_coupling_dzc = state[derivative_coupling_dzc_name]
         B = np.sum(
@@ -2817,41 +3251,54 @@ def update_derivative_coupling_dzc_gauge(
     sim: Simulation,
     state: dict,
     parameters: dict,
-    wf_overlaps_name: str = "aip_wf_overlaps",
     derivative_coupling_dzc_name: str = "derivative_coupling_dzc",
+    gauge_signs_adb_name: str = "gauge_signs_adb",
 ):
     """
-    Updates the gauge of the derivative coupling tensor using the wavefunction overlaps.
-    Assumes real-valued wavefunction overlaps.
+    Updates the gauge of the derivative coupling tensor using the adiabatic gauge signs.
+
+    The derivative coupling tensor must come from the same electronic-structure
+    calculation as the most recent wavefunction overlaps, so that the adiabatic gauge
+    signs determined by ``update_wf_overlaps_gauge`` bring it into the tracked gauge.
+    Call this Task once for each newly calculated derivative coupling tensor; a second
+    call reverses the first.
 
     Optional Keyword Arguments
     --------------------------
-    wf_overlaps_name:
-        Name of the wavefunction overlaps in the State object.
     derivative_coupling_dzc_name:
         Name of the derivative coupling tensor in the State object.
+    gauge_signs_adb_name:
+        Name of the adiabatic gauge signs in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
 
     Reads
     -----
-    state[wf_overlaps_name]: ndarray of shape (B, N), dtype=float64
-        Wavefunction overlaps.
-    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=float64
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64 (optional)
+        Signs that bring the current adiabatic states into the tracked gauge.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128
         Derivative coupling tensor.
 
     Writes
     ------
-    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=float64
-        Derivative coupling tensor in the updated gauge.
+    state[derivative_coupling_dzc_name]: ndarray of shape (B, C, N, N), dtype=complex128
+        Derivative coupling tensor in the tracked gauge.
 
     Notes
     -----
     * B = sim.settings.batch_size
     * N = sim.model.constants.num_quantum_states
     * C = sim.model.constants.num_classical_coordinates
+    * M >= N is the number of states in the wavefunction overlaps.
+    * Without gauge signs, i.e. before the first wavefunction overlaps, the derivative
+      coupling tensor is left unchanged.
     """
-    if wf_overlaps_name in state.keys():
-        wf_overlaps = np.einsum("tii->ti", state[wf_overlaps_name])
-        signs = np.sign(wf_overlaps)
+    if gauge_signs_adb_name in state.keys():
+        num_quantum_states = sim.model.constants.num_quantum_states
+        signs = state[gauge_signs_adb_name][:, :num_quantum_states]
         state[derivative_coupling_dzc_name] = np.einsum(
             "ti,tcij,tj->tcij",
             signs,
@@ -2867,36 +3314,63 @@ def update_wf_overlaps_gauge(
     state: dict,
     parameters: dict,
     wf_overlaps_name: str = "aip_wf_overlaps",
+    gauge_signs_adb_name: str = "gauge_signs_adb",
 ):
     """
-    Updates the gauge of the overlap matrix. Assumes real-valued overlaps.
+    Updates the gauge of the wavefunction overlaps and the adiabatic gauge signs.
+
+    Electronic-structure codes return adiabatic states with arbitrary signs at each
+    geometry. The tracked gauge is the sign convention of the adiabatic states carried
+    over from one update time step to the next: the sign of each adiabatic state is
+    chosen such that its overlap with itself at the previous update time step is
+    positive. The adiabatic gauge signs hold these signs relative to the output of the
+    electronic-structure code. The overlaps
+    :math:`S_{\\alpha\\beta} = \\langle \\alpha(t - \\Delta t) | \\beta(t) \\rangle`
+    are brought into the tracked gauge: the rows are multiplied by the gauge signs of
+    the previous adiabatic states, and the columns by the gauge signs of the current
+    adiabatic states, chosen such that the diagonal becomes positive.
+
+    Call this Task once for each newly calculated overlap matrix; a second call would
+    carry the gauge signs over twice.
 
     Optional Keyword Arguments
     --------------------------
     wf_overlaps_name:
-        The name of the wavefunction overlaps in the State object.
+        Name of the wavefunction overlaps in the State object.
+    gauge_signs_adb_name:
+        Name of the adiabatic gauge signs in the State object.
 
     Reads
     -----
-    state[wf_overlaps_name]: ndarray of shape (B, N), dtype=float64
-        Wavefunction overlaps.
+    state[wf_overlaps_name]: ndarray of shape (B, M, M), dtype=float64
+        Wavefunction overlaps between the previous and current adiabatic states.
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64 (optional)
+        Gauge signs of the previous adiabatic states. All signs are positive if absent.
 
     Writes
     ------
-    state[wf_overlaps_name]: ndarray of shape (B, N), dtype=float64
-        Wavefunction overlaps in the updated gauge.
+    state[wf_overlaps_name]: ndarray of shape (B, M, M), dtype=float64
+        Wavefunction overlaps in the tracked gauge.
+    state[gauge_signs_adb_name]: ndarray of shape (B, M), dtype=float64
+        Gauge signs of the current adiabatic states.
 
     Notes
     -----
     * B = sim.settings.batch_size
-    * N = sim.model.constants.num_quantum_states
+    * M >= sim.model.constants.num_quantum_states is the number of states in the
+      wavefunction overlaps.
+    * Assumes real-valued wavefunction overlaps; the gauge freedom of each adiabatic
+      state is then a sign.
     """
     if wf_overlaps_name in state.keys():
-        wf_overlaps = np.einsum("tii->ti", state[wf_overlaps_name])
-        signs = np.sign(wf_overlaps)
-        state[wf_overlaps_name] = np.einsum(
-            "tij,tj->tij", state[wf_overlaps_name], signs, optimize="greedy"
+        wf_overlaps = state[wf_overlaps_name]
+        signs_previous = state.get(
+            gauge_signs_adb_name, np.ones(np.shape(wf_overlaps)[:2])
         )
+        wf_overlaps = signs_previous[:, :, np.newaxis] * wf_overlaps
+        signs = np.where(np.real(np.einsum("tii->ti", wf_overlaps)) < 0, -1.0, 1.0)
+        state[wf_overlaps_name] = wf_overlaps * signs[:, np.newaxis, :]
+        state[gauge_signs_adb_name] = signs
     return state, parameters
 
 
@@ -3714,65 +4188,136 @@ def update_act_surf_hop_msmash(
     return state, parameters
 
 
-def update_dm_db_msmash(
+def update_wf_db_force_spin_lsc(
     sim: Simulation,
     state: dict,
     parameters: dict,
     wf_db_name: str = "wf_db",
-    dm_db_name: str = "dm_db",
+    wf_db_force_name: str = "wf_db_force_spin_lsc",
 ):
     """
-    Diabatic density matrix from the MASH estimator,
+    Updates the wavefunction that weights the quantum–classical force.
+
+    In spin-LSC, the force wavefunction is :math:`\\psi = (N+1)^{1/4} c`, with
+    :math:`c` the diabatic wavefunction, so that
 
     .. math::
-        \\rho_{\\zeta\\zeta'} = \\alpha_N\\, c_\\zeta c_{\\zeta'}^{*}
-            + \\delta_{\\zeta\\zeta'}\\,(1 - \\alpha_N) / N,
-
-    whose diagonal is the population estimator
-
-    .. math::
-        \\Phi_\\zeta = 1/N + \\alpha_N\\,(|c_\\zeta|^2 - 1/N),
-
-    with :math:`\\alpha_N = (N - 1) / (H_N - 1)`, :math:`H_N` the N-th harmonic number,
-    and :math:`c` the diabatic wavefunction.
+        \\langle\\psi|\\frac{\\partial \\hat{H}_{\\mathrm{q-c}}}{\\partial z_{\\xi}^{*}}
+        |\\psi\\rangle = \\sqrt{N+1}\\,
+        \\langle c|\\frac{\\partial \\hat{H}_{\\mathrm{q-c}}}{\\partial z_{\\xi}^{*}}|c\\rangle.
 
     Optional Keyword Arguments
     --------------------------
     wf_db_name:
         Name of the diabatic wavefunction in the State object.
-    dm_db_name:
-        Name of the diabatic density matrix in the State object.
+    wf_db_force_name:
+        Name under which to store the force wavefunction in the State object.
 
     Constants and Settings
     ----------------------
-    sim.model.constants.num_quantum_states:
+    sim.model.constants.num_quantum_states: int
         Number of quantum states N.
 
     Reads
     -----
     state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
-        Diabatic wavefunction.
+        Wavefunction coefficients in the diabatic basis.
 
     Writes
     ------
-    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
-        Diabatic density matrix.
+    state[wf_db_force_name]: ndarray of shape (B, N), dtype=complex128
+        Scaled wavefunction for the quantum–classical force.
 
     Notes
     -----
     * B = sim.settings.batch_size
     * N = sim.model.constants.num_quantum_states
     """
-    num_quantum_states = sim.model.constants.num_quantum_states
-    alpha_n = functions.calc_alpha_n_mash(num_quantum_states)
-    # Compose the outer product |c><c| from the shared update_dm_db_wf, then apply the
-    # MASH-specific affine map: scale by alpha_N and add the identity shift.
-    state, parameters = update_dm_db_wf(
-        sim, state, parameters, wf_db_name=wf_db_name, dm_db_name=dm_db_name
+    num_states = sim.model.constants.num_quantum_states
+    state[wf_db_force_name] = state[wf_db_name] * (num_states + 1) ** 0.25
+    return state, parameters
+
+
+def add_zero_point_force_spin_lsc(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dh_qc_dzc_name: str = "dh_qc_dzc",
+    quantum_classical_force_name: str = "quantum_classical_force",
+    zero_point_force_name: str = "zero_point_force_spin_lsc",
+):
+    """
+    Adds the spin-LSC zero-point correction to the quantum–classical force.
+
+    In spin-LSC, the correction is
+
+    .. math::
+        -\\frac{\\gamma_{\\mathrm{W}}}{2}\\,\\mathrm{Tr}\\,
+        \\frac{\\partial \\hat{H}_{\\mathrm{q-c}}}{\\partial z_{\\xi}^{*}},
+
+    with :math:`\\gamma_{\\mathrm{W}}` the zero-point energy parameter (see
+    ``functions.calc_gamma_w``).
+
+    Optional Keyword Arguments
+    --------------------------
+    dh_qc_dzc_name:
+        Name of the gradient of the quantum–classical interaction Hamiltonian in the
+        State object.
+    quantum_classical_force_name:
+        Name of the quantum–classical force in the State object.
+    zero_point_force_name:
+        Name under which to store the zero-point correction in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+    sim.model.constants.num_classical_coordinates: int
+        Number of classical coordinates C.
+    sim.model.update_dh_qc_dzc: bool
+        If ``False``, the gradient of the quantum–classical interaction Hamiltonian
+        does not change, so the stored correction is reused.
+
+    Reads
+    -----
+    state[dh_qc_dzc_name]: tuple
+        Gradient of the quantum–classical interaction Hamiltonian in sparse format.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force.
+    state[zero_point_force_name]: ndarray of shape (B, C), dtype=complex128
+        Stored zero-point correction, with a positive sign (reused if
+        ``sim.model.update_dh_qc_dzc`` is ``False``).
+
+    Writes
+    ------
+    state[zero_point_force_name]: ndarray of shape (B, C), dtype=complex128
+        Zero-point correction with a positive sign, :math:`\\gamma_{\\mathrm{W}}/2`
+        times the trace of the gradient, which is subtracted from the
+        quantum–classical force.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force including the zero-point correction.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * A new array is written because ``update_quantum_classical_force`` stores
+      the same array under its ``_base`` name.
+    """
+    if zero_point_force_name not in state or sim.model.update_dh_qc_dzc:
+        num_states = sim.model.constants.num_quantum_states
+        gamma_w = functions.calc_gamma_w(num_states)
+        inds, mels, _ = state[dh_qc_dzc_name]
+        diag_mask = inds[2] == inds[3]
+        trace = np.zeros(
+            (sim.settings.batch_size, sim.model.constants.num_classical_coordinates),
+            dtype=complex,
+        )
+        np.add.at(trace, (inds[0][diag_mask], inds[1][diag_mask]), mels[diag_mask])
+        state[zero_point_force_name] = 0.5 * gamma_w * trace
+    # Write a new array: update_quantum_classical_force stores the same array under
+    # its _base name, which must not be modified.
+    state[quantum_classical_force_name] = (
+        state[quantum_classical_force_name] - state[zero_point_force_name]
     )
-    outer = state[dm_db_name]
-    identity_offset = np.eye(num_quantum_states)[None, :, :] * (
-        (1.0 - alpha_n) / num_quantum_states
-    )
-    state[dm_db_name] = alpha_n * outer + identity_offset
     return state, parameters

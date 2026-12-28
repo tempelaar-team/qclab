@@ -20,8 +20,10 @@ from qclab.models import (
 from qclab.algorithms import (
     MeanField,
     FewestSwitchesSurfaceHopping,
+    CoherentFewestSwitchesSurfaceHopping,
     MultiStateMappingApproachToSurfaceHopping,
     LandauZenerSurfaceHopping,
+    SpinMappingLinearizedSemiclassical,
 )
 from qclab.dynamics import serial_driver, parallel_driver_multiprocessing
 
@@ -31,20 +33,22 @@ except ImportError:
     from reference_settings import model_sim_settings, model_settings
 
 
-# Number of collect time steps (t < 4) over which the MSMASH density matrix of
-# FMOComplex is compared to its reference data.
+# Number of collect time steps (t < 4) over which the MSMASH density matrix and
+# energies of FMOComplex are compared to their reference data.
 MSMASH_FMO_NUM_COMPARED_TIME_POINTS = 40
+MSMASH_FMO_EARLY_TIME_KEYS = ("dm_db", "classical_energy", "quantum_energy")
 
 
 def assert_output_matches_reference(data, data_correct, model_class, algorithm_class):
     """
     Compares the output of a simulation to its reference data.
 
-    For MSMASH with FMOComplex, the density matrix is compared at early times only. In
-    this simulation, one trajectory undergoes repeated frustrated hops in quick
-    succession from about t = 6, where round-off that differs between platforms
-    changes the crossing times and the number of crossings. Over the whole simulation,
-    the density matrix is instead checked for unit trace and Hermiticity.
+    For MSMASH with FMOComplex, the density matrix and the classical and quantum
+    energies are compared at early times only. In this simulation, one trajectory
+    undergoes repeated frustrated hops in quick succession from about t = 6, where
+    round-off that differs between platforms changes the crossing times and the number
+    of crossings. Over the whole simulation, the density matrix is instead checked for
+    unit trace and Hermiticity.
     """
     early_times_only = (
         algorithm_class is MultiStateMappingApproachToSurfaceHopping
@@ -55,6 +59,7 @@ def assert_output_matches_reference(data, data_correct, model_class, algorithm_c
         if early_times_only and key == "dm_db":
             np.testing.assert_allclose(np.trace(val, axis1=1, axis2=2), 1.0, atol=1e-10)
             np.testing.assert_allclose(val, np.conj(np.swapaxes(val, 1, 2)), atol=1e-12)
+        if early_times_only and key in MSMASH_FMO_EARLY_TIME_KEYS:
             val = val[:MSMASH_FMO_NUM_COMPARED_TIME_POINTS]
             val_correct = val_correct[:MSMASH_FMO_NUM_COMPARED_TIME_POINTS]
         np.testing.assert_allclose(val, val_correct, rtol=1e-5, atol=1e-8)
@@ -79,13 +84,8 @@ def test_output_serial():
             FewestSwitchesSurfaceHopping,
             MultiStateMappingApproachToSurfaceHopping,
             LandauZenerSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
         ]:
-            if (
-                algorithm_class is MultiStateMappingApproachToSurfaceHopping
-                and model_class is HolsteinLatticeReciprocalSpace
-            ):
-                # The default MSMASH sampling assumes a site (real-space) diabatic basis.
-                continue
             if (
                 algorithm_class is LandauZenerSurfaceHopping
                 and model_class is FMOComplex
@@ -138,13 +138,8 @@ def test_output_multiprocessing():
             FewestSwitchesSurfaceHopping,
             MultiStateMappingApproachToSurfaceHopping,
             LandauZenerSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
         ]:
-            if (
-                algorithm_class is MultiStateMappingApproachToSurfaceHopping
-                and model_class is HolsteinLatticeReciprocalSpace
-            ):
-                # The default MSMASH sampling assumes a site (real-space) diabatic basis.
-                continue
             if (
                 algorithm_class is LandauZenerSurfaceHopping
                 and model_class is FMOComplex
@@ -197,6 +192,7 @@ def test_output_different_h():
             MeanField,
             FewestSwitchesSurfaceHopping,
             LandauZenerSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
         ]:
             if (
                 algorithm_class is LandauZenerSurfaceHopping
@@ -350,6 +346,52 @@ def test_output_fssh_deterministic():
     return
 
 
+def test_output_cfssh():
+    """
+    This test verifies that C-FSSH produces the expected results.
+
+    The batch size and number of trajectories are multiplied by the number of quantum
+    states, since C-FSSH has one branch per adiabatic state.
+    """
+    reference_folder = os.path.join(os.path.dirname(__file__), "reference/")
+    for model_class in [
+        SpinBoson,
+        HolsteinLattice,
+        HolsteinLatticeReciprocalSpace,
+        FMOComplex,
+        TullyProblemOne,
+        TullyProblemTwo,
+        TullyProblemThree,
+    ]:
+        algorithm_class = CoherentFewestSwitchesSurfaceHopping
+        print(f"Testing {model_class.__name__} with {algorithm_class.__name__}")
+
+        sim = Simulation(model_sim_settings[model_class.__name__])
+        model_name = model_class.__name__
+        algorithm_name = algorithm_class.__name__
+        sim.model = model_class(model_settings[model_class.__name__])
+        sim.model.initialize_constants()
+        sim.settings.batch_size *= sim.model.constants.num_quantum_states
+        sim.settings.num_trajs *= sim.model.constants.num_quantum_states
+        sim.algorithm = algorithm_class()
+        sim.initial_state["wf_db"] = np.zeros(
+            sim.model.constants.num_quantum_states, dtype=complex
+        )
+        sim.initial_state["wf_db"][0] = 1j
+        st = time.time()
+        data = serial_driver(sim)
+        et = time.time()
+        print(f"Finished in {et - st:.2f} seconds.")
+        data_correct = Data().load(
+            os.path.join(reference_folder, f"{model_name}_{algorithm_name}.h5")
+        )
+        for key, val in data.data_dict.items():
+            np.testing.assert_allclose(
+                val, data_correct.data_dict[key], rtol=1e-5, atol=1e-8
+            )
+    return
+
+
 def test_dh_qc_dzc_finite_differences():
     """
     Tests the output when using finite differences to compute dh_qc_dzc.
@@ -366,7 +408,11 @@ def test_dh_qc_dzc_finite_differences():
         TullyProblemTwo,
         TullyProblemThree,
     ]:
-        for algorithm_class in [MeanField, FewestSwitchesSurfaceHopping]:
+        for algorithm_class in [
+            MeanField,
+            FewestSwitchesSurfaceHopping,
+            SpinMappingLinearizedSemiclassical,
+        ]:
             print(f"Testing {model_class.__name__} with {algorithm_class.__name__}")
 
             sim = Simulation(model_sim_settings[model_class.__name__])
@@ -459,10 +505,13 @@ if __name__ == "__main__":
     test_output_fssh_deterministic()
     et5 = time.time()
     print(f"FSSH deterministic tests completed in {et5 - et4:.2f} seconds.")
-    test_dh_qc_dzc_finite_differences()
+    test_output_cfssh()
     et6 = time.time()
-    print(f"dh_qc_dzc finite difference tests completed in {et6 - et5:.2f} seconds.")
-    test_dh_c_dzc_finite_differences()
+    print(f"C-FSSH tests completed in {et6 - et5:.2f} seconds.")
+    test_dh_qc_dzc_finite_differences()
     et7 = time.time()
-    print(f"dh_c_dzc finite difference tests completed in {et7 - et6:.2f} seconds.")
-    print(f"All tests completed in {et7 - st:.2f} seconds.")
+    print(f"dh_qc_dzc finite difference tests completed in {et7 - et6:.2f} seconds.")
+    test_dh_c_dzc_finite_differences()
+    et8 = time.time()
+    print(f"dh_c_dzc finite difference tests completed in {et8 - et7:.2f} seconds.")
+    print(f"All tests completed in {et8 - st:.2f} seconds.")

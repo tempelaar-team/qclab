@@ -377,7 +377,9 @@ def hop_free(model, parameters, **kwargs):
     If enough energy is available, the function returns the shift in the classical
     coordinates such that the new classical coordinates are ``z + shift`` and a Boolean
     equaling ``True`` if the hop has occurred. If not enough energy is available,
-    the shift becomes zero and the Boolean is ``False``.
+    the shift becomes zero and the Boolean is ``False``. If the rescaling direction
+    cannot change the kinetic energy (e.g., a zero direction), the hop occurs only if
+    the energy difference is zero.
 
     Solves the equation:
 
@@ -417,16 +419,16 @@ def hop_free(model, parameters, **kwargs):
     akj_z = np.sum(0.25 * h * f * f)
     bkj_z = -np.sum(0.5 * h * f * g)
     ckj_z = -eigval_diff
+    if akj_z == 0:
+        # No kinetic energy can be exchanged along this rescaling direction.
+        return np.zeros_like(z), bool(eigval_diff == 0)
     disc = bkj_z**2 - 4.0 * akj_z * ckj_z
     if disc >= 0:
         if bkj_z < 0:
             gamma = bkj_z + np.sqrt(disc)
         else:
             gamma = bkj_z - np.sqrt(disc)
-        if akj_z == 0:
-            gamma = 0
-        else:
-            gamma = 0.5 * gamma / akj_z
+        gamma = 0.5 * gamma / akj_z
         shift = -1j * gamma * resc_dir_z
         return shift, True
     shift = np.zeros_like(z)
