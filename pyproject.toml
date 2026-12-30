@@ -33,7 +33,11 @@ qclab = ["algorithms/licenses/*"]
 tests = [
     "pytest",
     "mpi4py",
+
 ]
+pyscf = ["pyscf"]
+
+
 docs = [
     "sphinx",
     "pydata-sphinx-theme",

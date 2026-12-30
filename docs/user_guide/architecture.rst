@@ -211,7 +211,7 @@ thresholds (``SMALL``, ``GAUGE_FIX_THRESHOLD``,
 :ref:`Numerical Constants <numerical-constants>`.
 
 Optional dependencies are gated by the ``DISABLE_NUMBA``,
-``DISABLE_H5PY``, and ``DISABLE_ASE`` flags in :mod:`qclab.utils`, so
+``DISABLE_H5PY``, and ``DISABLE_PYSCF`` flags in :mod:`qclab.utils`, so
 QC Lab installs and runs without any of them. Features that depend
 on each are degraded accordingly.
 

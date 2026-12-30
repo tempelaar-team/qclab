@@ -194,5 +194,5 @@ The built-in Ingredients in QC Lab can be found in the ``qclab.ingredients`` mod
    :undoc-members:
    :member-order: bysource
    :imported-members:
-   :exclude-members: __all__, __doc__, __annotations__, QCLabQChemInterface
+   :exclude-members: __all__, __doc__, __annotations__, QChemInterface, PySCFInterface,
    :no-value:

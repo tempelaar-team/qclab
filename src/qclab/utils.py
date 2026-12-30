@@ -17,11 +17,11 @@ try:
 except ImportError:
     DISABLE_H5PY = True
 
-DISABLE_ASE = False
+DISABLE_PYSCF = False
 try:
-    import ase as _
+    import pyscf as _
 except ImportError:
-    DISABLE_ASE = True
+    DISABLE_PYSCF = True
 
 
 logger = logging.getLogger(__name__)
@@ -123,4 +123,5 @@ __all__ = [
     "reset_log_output",
     "DISABLE_NUMBA",
     "DISABLE_H5PY",
+    "DISABLE_PYSCF",
 ]

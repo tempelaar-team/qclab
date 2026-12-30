@@ -2,7 +2,7 @@
 This module imports the interface classes to qclab.interfaces.
 """
 
-from qclab.utils import DISABLE_ASE
-from qclab.interfaces.interface_pyscf import QCLabPySCFInterface
-if not (DISABLE_ASE):
-    from qclab.interfaces.qchem import QCLabQChemInterface
+from qclab.utils import DISABLE_PYSCF
+from qclab.interfaces.qchem_interface import QChemInterface
+if not (DISABLE_PYSCF):
+    from qclab.interfaces.pyscf_interface import PySCFInterface

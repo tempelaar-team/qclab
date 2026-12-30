@@ -47,7 +47,7 @@ QC Lab can be installed from the Python Package Index (PyPI) by executing::
 
    pip install qclab
 
-To install QC Lab without h5py, numba, or ASE support, execute::
+To install QC Lab without h5py, numba, execute::
 
    pip install qclab --no-deps
    pip install numpy tqdm

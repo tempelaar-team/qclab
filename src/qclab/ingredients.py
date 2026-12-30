@@ -4,13 +4,14 @@ This module contains ingredients for use in Model classes.
 
 import numpy as np
 import copy
-from qclab import functions
+from qclab import constants, functions
 from qclab import numerical_constants
-from qclab.interfaces import QCLabPySCFInterface
-from qclab.utils import DISABLE_ASE
+from qclab.utils import DISABLE_PYSCF
 
-if not (DISABLE_ASE):
-    from qclab.interfaces import QCLabQChemInterface
+from qclab.interfaces import QChemInterface
+if not (DISABLE_PYSCF):
+    from qclab.interfaces import PySCFInterface
+
 
 
 def h_c_harmonic(model, parameters, **kwargs):
@@ -730,6 +731,11 @@ def _calculator_config_signature(value):
 @functions.vectorize_ingredient
 def ab_initio_property_calculator_pyscf(model, parameters, **kwargs):
     """Calculate ab initio properties with one cached PySCF interface per trajectory."""
+    if DISABLE_PYSCF:
+        raise ImportError(
+            "The PySCF calculator requires PySCF. "
+            "Install it with `pip install qclab[pyscf]`."
+        )
     traj_ind = kwargs["traj_ind"]
     cache_traj_ind = kwargs.get("cache_traj_ind", traj_ind)
     constants = model.constants
@@ -816,9 +822,10 @@ def ab_initio_property_calculator_pyscf(model, parameters, **kwargs):
     cache = parameters.setdefault("_pyscf_calculators", {})
     cached = cache.get(cache_traj_ind)
 
+    # Validation of number of quantum states.
+    _validate_state_capacity(constants.num_quantum_states, calculator_args.get("nroots"), "PySCF")
     if cached is None or cached["signature"] != signature:
-        calculator = QCLabPySCFInterface(
-            atom_positions=atom_positions,
+        calculator = PySCFInterface(
             atom_masses=constants.atom_masses,
             atom_names=constants.atom_names,
             num_quantum_states=constants.num_quantum_states,
@@ -836,7 +843,7 @@ def ab_initio_property_calculator_pyscf(model, parameters, **kwargs):
         if hasattr(calculator, "results"):
             calculator.results = {}
 
-        returned = calculator.calculator(atom_positions, active_properties)
+        returned = calculator.compute(atom_positions,active_properties)
 
         if isinstance(returned, dict):
             calculated = returned
@@ -901,10 +908,6 @@ def ab_initio_property_calculator_qchem(model, parameters, **kwargs):
     Ab initio property calculator for Q-Chem.
 
     """
-    if DISABLE_ASE:
-        raise ImportError(
-            "The Q-Chem calculator requires ASE; install ase or select calculator='pyscf'."
-        )
     property_dict = kwargs["property_dict"]
     traj_ind = kwargs["traj_ind"]
     properties = {}
@@ -920,6 +923,8 @@ def ab_initio_property_calculator_qchem(model, parameters, **kwargs):
     qchem_es_args = calculator_args.pop("qchem_es_args", {})
     calculator_args = {**qchem_gs_args, **qchem_es_args, **calculator_args}
     calculator_args.setdefault("num_quantum_states", num_quantum_states)
+    # Validation of number of quantum states.
+    _validate_state_capacity(num_quantum_states, calculator_args.get("nroots"), "Q-Chem")
     # Nested single-trajectory requests retain their original batch identity.
     cache_traj_ind = kwargs.get("cache_traj_ind", traj_ind)
     file_label = str(parameters["seed"][cache_traj_ind])
@@ -955,17 +960,14 @@ def ab_initio_property_calculator_qchem(model, parameters, **kwargs):
             del new_property_dict[property]
         properties[property] = None
     if len(new_property_dict.keys()) > 0:
-        calc = QCLabQChemInterface(
-            atom_positions=atom_positions,
+        calc = QChemInterface(
             atom_masses=atom_masses,
             atom_names=atom_names,
             label="qchem_job_" + file_label,
             folder_scratch="qclab_job_" + file_label,
             **calculator_args,
         )
-        calc.write_input(**new_property_dict)
-        calc.execute()
-        calc.read_results(**new_property_dict)
+        calc.compute(atom_positions, new_property_dict)
         # Anything not calculated gets overwritten with the result.
         properties = {**properties, **calc.results}
         if calc.results.get("gradient") is not None:
@@ -983,3 +985,24 @@ def ab_initio_property_calculator_qchem(model, parameters, **kwargs):
                 ind += 1
             properties["gradient"] = gradient
     return properties
+
+
+def _validate_state_capacity(num_quantum_states, nroots, calculator_name):
+    if nroots is None:
+        raise ValueError(f"{calculator_name} requires nroots to be set.")
+
+    if (
+        isinstance(nroots, bool)
+        or not isinstance(nroots, (int, np.integer))
+        or nroots < 1
+    ):
+        raise ValueError("nroots must be a positive integer.")
+    
+    available_states = int(nroots) + 1
+
+    if num_quantum_states > available_states:
+        raise ValueError(
+            f"{calculator_name} can provide at most {available_states} states "
+            f"with nroots={nroots}, but num_quantum_states="
+            f"{num_quantum_states}."
+        )

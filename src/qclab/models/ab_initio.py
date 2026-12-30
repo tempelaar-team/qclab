@@ -36,7 +36,8 @@ class AbInitio(Model):
             "atom_names": None,
             "calculator": "qchem",
             "calculator_args": {},
-            "num_quantum_states": None,
+            "num_quantum_states": 2, # GS + 1 ES by default.
+            "quantum_state_indices": None,
             "normal_mode": None,  # Columns with shape (coordinates, modes).
             "normal_mode_convention": "legacy",
             "harmonic_frequency": None,  # In units of Hartrees.
@@ -58,6 +59,37 @@ class AbInitio(Model):
         )
         self.constants.init_position = self.constants.atom_positions.flatten()
         self.constants.finite_difference_delta = 1e-2
+        
+        state_indices = self.constants.quantum_state_indices
+        num_quantum_states = self.constants.num_quantum_states
+
+        if state_indices is None:
+            state_indices = tuple(range(num_quantum_states))
+        else:
+            if not isinstance(state_indices, (list, tuple, np.ndarray)):
+                raise ValueError("quantum_state_indices must be a list of state indices.")
+
+            state_indices = tuple(state_indices)
+
+            if len(state_indices) != num_quantum_states:
+                raise ValueError(
+                    "quantum_state_indices must contain exactly num_quantum_states indices."
+                )
+
+            if any(
+                isinstance(index, (bool, np.bool_))
+                or not isinstance(index, (int, np.integer))
+                or index < 0
+                for index in state_indices
+            ):
+                raise ValueError(
+                    "quantum_state_indices must contain nonnegative integer indices."
+                )
+
+            if len(set(state_indices)) != len(state_indices):
+                raise ValueError("quantum_state_indices cannot contain duplicates.")
+
+        self.constants.quantum_state_indices = state_indices
 
     def init_classical(self, parameters, **kwargs):
         """Sample harmonic modes without changing the model constants.
@@ -160,8 +192,9 @@ class AbInitio(Model):
             properties = parameters["ab_initio_property"][traj_ind]
             if "energy" in properties.keys():
                 diag_h_qc = (
-                    properties["energy"][:num_quantum_states]
-                    - self.constants.energy_offset
+                   np.asarray(properties["energy"])[
+                                        list(self.constants.quantum_state_indices)
+                                        ] - self.constants.energy_offset
                 )
                 needs_energy = False
             else:
@@ -182,8 +215,9 @@ class AbInitio(Model):
                     cache_traj_ind=traj_ind,
                 )[0]
                 diag_h_qc = (
-                    properties["energy"][:num_quantum_states]
-                    - self.constants.energy_offset
+                    np.asarray(properties["energy"])[
+                                    list(self.constants.quantum_state_indices)
+                                     ] - self.constants.energy_offset
                 )
             else:
                 raise NameError("ab_initio_property_calculator must be provided")
@@ -264,7 +298,7 @@ class AbInitio(Model):
                 if not (derivative_coupling_dq is None):
                     for key, val in derivative_coupling_dq.items():
                         out[:, key[0], key[1]] = (
-                            dqdp_to_dzc(val.flatten(), None, m, h) / ANGSTROM_TO_BOHR
+                            dqdp_to_dzc(val.flatten(), None, m, h) 
                         )  # Convert from 1/Angstrom to 1/Bohr.
                         out[:, key[1], key[0]] = -np.conj(out[:, key[0], key[1]])
                 needs_derivative_coupling = False
@@ -291,7 +325,7 @@ class AbInitio(Model):
                 derivative_coupling_dq = properties["derivative_coupling"]
                 for key, val in derivative_coupling_dq.items():
                     out[:, key[0], key[1]] = (
-                        dqdp_to_dzc(val.flatten(), None, m, h) / ANGSTROM_TO_BOHR
+                        dqdp_to_dzc(val.flatten(), None, m, h)
                     )  # Convert from 1/Angstrom to 1/Bohr.
                     out[:, key[1], key[0]] = -np.conj(out[:, key[0], key[1]])
             else:
