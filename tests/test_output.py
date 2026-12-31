@@ -24,6 +24,7 @@ from qclab.algorithms import (
     MultiStateMappingApproachToSurfaceHopping,
     LandauZenerSurfaceHopping,
     SpinMappingLinearizedSemiclassical,
+    NonadiabaticField,
 )
 from qclab.dynamics import serial_driver, parallel_driver_multiprocessing
 
@@ -85,6 +86,7 @@ def test_output_serial():
             MultiStateMappingApproachToSurfaceHopping,
             LandauZenerSurfaceHopping,
             SpinMappingLinearizedSemiclassical,
+            NonadiabaticField,
         ]:
             if (
                 algorithm_class is LandauZenerSurfaceHopping
@@ -139,6 +141,7 @@ def test_output_multiprocessing():
             MultiStateMappingApproachToSurfaceHopping,
             LandauZenerSurfaceHopping,
             SpinMappingLinearizedSemiclassical,
+            NonadiabaticField,
         ]:
             if (
                 algorithm_class is LandauZenerSurfaceHopping
@@ -193,6 +196,7 @@ def test_output_different_h():
             FewestSwitchesSurfaceHopping,
             LandauZenerSurfaceHopping,
             SpinMappingLinearizedSemiclassical,
+            NonadiabaticField,
         ]:
             if (
                 algorithm_class is LandauZenerSurfaceHopping
@@ -412,6 +416,7 @@ def test_dh_qc_dzc_finite_differences():
             MeanField,
             FewestSwitchesSurfaceHopping,
             SpinMappingLinearizedSemiclassical,
+            NonadiabaticField,
         ]:
             print(f"Testing {model_class.__name__} with {algorithm_class.__name__}")
 

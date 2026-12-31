@@ -30,6 +30,7 @@ The following algorithms are implemented making use of the complex-classical coo
 * Multi-state mapping approach to surface hopping (MSMASH) dynamics [9]
 * Landau–Zener surface hopping (LZSH) dynamics [10, 11]
 * Spin-mapping linearized semiclassical (spin-LSC) dynamics [12]
+* Nonadiabatic field (NaF) dynamics [14, 15]
 * Ab Initio Mean-Field dynamics
 * Ab Initio FSSH dynamics
 * Ab Initio LZSH dynamics
@@ -93,4 +94,6 @@ Bibliography
 11. Jíra, T.; Janoš, J.; Slavíček, P. Critical Assessment of Curvature-Driven Surface Hopping Algorithms. J. Chem. Theory Comput. 2025, 21 (19), 9784–9798. https://doi.org/10.1021/acs.jctc.5c01176.
 12. Runeson, J. E.; Richardson, J. O. Generalized Spin Mapping for Quantum–Classical Dynamics. J. Chem. Phys. 2020, 152 (8), 084110. https://doi.org/10.1063/1.5143412.
 13. Bondarenko, A. S.; Tempelaar, R. Overcoming Positivity Violations for Density Matrices in Surface Hopping. J. Chem. Phys. 2023, 158 (5), 054117. https://doi.org/10.1063/5.0135456.
+14. Wu, B.; He, X.; Liu, J. Nonadiabatic Field on Quantum Phase Space: A Century after Ehrenfest. J. Phys. Chem. Lett. 2024, 15 (2), 644–658. https://doi.org/10.1021/acs.jpclett.3c03385.
+15. Wu, B.; Li, B.; He, X.; Cheng, X.; Ren, J.; Liu, J. Nonadiabatic Field: A Conceptually Novel Approach for Nonadiabatic Quantum Molecular Dynamics. J. Chem. Theory Comput. 2025, 21 (8), 3775–3813. https://doi.org/10.1021/acs.jctc.5c00181.
 

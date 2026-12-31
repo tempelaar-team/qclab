@@ -2162,9 +2162,9 @@ def update_dm_db_wf_affine(
     -----
     state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
         Wavefunction coefficients in the diabatic basis.
-    state[dm_db_scale_name]: float
+    state[dm_db_scale_name]: float or ndarray of shape (B, 1, 1), dtype=float64
         Scale of the outer product.
-    state[dm_db_shift_name]: float
+    state[dm_db_shift_name]: float or ndarray of shape (B, 1, 1), dtype=float64
         Shift along the identity.
 
     Writes
@@ -4320,4 +4320,523 @@ def add_zero_point_force_spin_lsc(
     state[quantum_classical_force_name] = (
         state[quantum_classical_force_name] - state[zero_point_force_name]
     )
+    return state, parameters
+
+
+def update_max_population_ind(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_name: str = "dm_db",
+    eigvecs_name: str = "eigvecs",
+    max_population_ind_name: str = "max_population_ind",
+):
+    """
+    Updates the index of the adiabatic state with the largest population in a density
+    matrix.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+    eigvecs_name:
+        Name of the eigenvectors in the State object.
+    max_population_ind_name:
+        Name under which to store the index in the State object.
+
+    Reads
+    -----
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix in the diabatic basis.
+    state[eigvecs_name]: ndarray of shape (B, N, N), dtype=complex128
+        Eigenvectors of the total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[max_population_ind_name]: ndarray of shape (B,), dtype=int
+        Index of the adiabatic state with the largest population.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    dm_adb = functions.transform_mat(state[dm_db_name], state[eigvecs_name])
+    state[max_population_ind_name] = np.argmax(
+        np.real(np.diagonal(dm_adb, axis1=-2, axis2=-1)), axis=-1
+    )
+    return state, parameters
+
+
+def update_dm_db_coherences_adb(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_name: str = "dm_db",
+    eigvecs_name: str = "eigvecs",
+    dm_db_coherences_adb_name: str = "dm_db_coherences_adb",
+):
+    """
+    Updates the part of a density matrix that is off-diagonal in the adiabatic basis.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+    eigvecs_name:
+        Name of the eigenvectors in the State object.
+    dm_db_coherences_adb_name:
+        Name under which to store the off-diagonal part in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix in the diabatic basis.
+    state[eigvecs_name]: ndarray of shape (B, N, N), dtype=complex128
+        Eigenvectors of the total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[dm_db_coherences_adb_name]: ndarray of shape (B, N, N), dtype=complex128
+        Part of the density matrix that is off-diagonal in the adiabatic basis,
+        expressed in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    idx = np.arange(sim.model.constants.num_quantum_states)
+    eigvecs = state[eigvecs_name]
+    dm_adb = functions.transform_mat(state[dm_db_name], eigvecs)
+    dm_adb[:, idx, idx] = 0.0
+    state[dm_db_coherences_adb_name] = functions.transform_mat(
+        dm_adb, eigvecs, adb_to_db=True
+    )
+    return state, parameters
+
+
+def add_nonadiabatic_force_naf(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    dm_db_coherences_adb_name: str = "dm_db_coherences_adb",
+    dh_qc_dzc_name: str = "dh_qc_dzc",
+    classical_force_name: str = "classical_force",
+    quantum_classical_force_name: str = "quantum_classical_force",
+    physical_z_conj_matrix_name: str = "physical_z_conj_matrix",
+):
+    """
+    Adds the effective nonadiabatic force of NaF to the quantum–classical force.
+
+    The nonadiabatic force :math:`f` arises from the coherences of the density matrix
+    between adiabatic states. Its component along the physical momentum is removed, so
+    that it conserves the kinetic energy,
+
+    .. math::
+        f \\rightarrow f + i \\lambda z_{p}, \\qquad
+        \\lambda = \\frac{\\mathrm{Re} \\sum_{\\xi} F_{\\xi}^{*} i f_{\\xi}}
+            {\\mathrm{Re} \\sum_{\\xi} F_{\\xi}^{*} z_{p,\\xi}}, \\qquad
+        f_{\\xi} = \\mathrm{Tr} \\left[ \\rho^{\\mathrm{coh}}
+            \\frac{\\partial \\hat{H}_{\\mathrm{q\\text{-}c}}}{\\partial z_{\\xi}^{*}}
+            \\right],
+
+    with :math:`z_p` the physical momentum component of :math:`z`, :math:`F` the
+    classical force, and :math:`\\rho^{\\mathrm{coh}}` the part of the density matrix
+    that is off-diagonal in the adiabatic basis. Since a displacement along a physical
+    momentum changes only the kinetic energy, the numerator and denominator are half
+    the rates at which it changes under :math:`i f` and :math:`z_p`.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    dm_db_coherences_adb_name:
+        Name of the off-diagonal part of the density matrix in the State object.
+    dh_qc_dzc_name:
+        Name of the gradient of the quantum–classical interaction Hamiltonian in the
+        State object.
+    classical_force_name:
+        Name of the classical force in the State object.
+    quantum_classical_force_name:
+        Name of the quantum–classical force in the State object.
+    physical_z_conj_matrix_name:
+        Name of the physical z-conjugation matrix in the State object.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[dm_db_coherences_adb_name]: ndarray of shape (B, N, N), dtype=complex128
+        Part of the density matrix that is off-diagonal in the adiabatic basis,
+        expressed in the diabatic basis.
+    state[dh_qc_dzc_name]: tuple
+        Gradient of the quantum–classical interaction Hamiltonian in sparse format,
+        at ``state[z_name]``.
+    state[classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Classical force at ``state[z_name]``.
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force on the active surface.
+    state[physical_z_conj_matrix_name]: ndarray of shape (C, C), dtype=complex128
+        Physical z-conjugation matrix.
+
+    Writes
+    ------
+    state[quantum_classical_force_name]: ndarray of shape (B, C), dtype=complex128
+        Quantum–classical force including the effective nonadiabatic force.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * The classical Hamiltonian is assumed to be the sum of a kinetic energy that
+      depends on the physical momenta only and a potential energy that depends on the
+      physical positions only, and the quantum–classical interaction Hamiltonian to
+      depend on the physical positions only.
+    * The effective nonadiabatic force is zero with a single classical coordinate, and
+      is set to zero where the physical momentum vanishes.
+    """
+    nonadiabatic_force = functions.calc_sparse_trace(
+        *state[dh_qc_dzc_name], state[dm_db_coherences_adb_name]
+    )
+    z_physical_momentum = functions.calc_z_physical_momentum_component(
+        state[z_name], state[physical_z_conj_matrix_name]
+    )
+    classical_force_conj = np.conj(state[classical_force_name])
+    numerator = np.real(np.sum(classical_force_conj * 1j * nonadiabatic_force, axis=-1))
+    denominator = np.real(np.sum(classical_force_conj * z_physical_momentum, axis=-1))
+    has_physical_momentum = denominator != 0
+    projection_factor = np.divide(
+        numerator,
+        denominator,
+        out=np.zeros_like(numerator),
+        where=has_physical_momentum,
+    )
+    # Not in place: the quantum–classical force can share its array with the base force
+    # that update_quantum_classical_force reuses.
+    state[quantum_classical_force_name] = state[quantum_classical_force_name] + (
+        has_physical_momentum[:, None]
+        * (nonadiabatic_force + 1j * projection_factor[:, None] * z_physical_momentum)
+    )
+    return state, parameters
+
+
+def update_dm_db_propagator(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    dm_db_name: str = "dm_db",
+    eigvals_name: str = "eigvals",
+    eigvecs_name: str = "eigvecs",
+):
+    """
+    Updates a diabatic density matrix by applying the propagator.
+
+    Optional Keyword Arguments
+    --------------------------
+    dm_db_name:
+        Name of the diabatic density matrix in the State object.
+    eigvals_name:
+        Name of the eigenvalues in the State object.
+    eigvecs_name:
+        Name of the eigenvectors in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.settings.dt_update: float
+        Update time step.
+
+    Reads
+    -----
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix in the diabatic basis.
+    state[eigvals_name]: ndarray of shape (B, N), dtype=float64
+        Eigenvalues of the total quantum Hamiltonian.
+    state[eigvecs_name]: ndarray of shape (B, N, N), dtype=complex128
+        Eigenvectors of the total quantum Hamiltonian.
+
+    Writes
+    ------
+    state[dm_db_name]: ndarray of shape (B, N, N), dtype=complex128
+        Propagated density matrix in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    eigvals = state[eigvals_name]
+    eigvecs = state[eigvecs_name]
+    phase = np.exp(-1j * eigvals * sim.settings.dt_update)
+    dm_adb = functions.transform_mat(state[dm_db_name], eigvecs)
+    dm_adb = phase[:, :, None] * dm_adb * np.conj(phase)[:, None, :]
+    state[dm_db_name] = functions.transform_mat(dm_adb, eigvecs, adb_to_db=True)
+    return state, parameters
+
+
+def update_hop_inds_max_population(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    act_surf_ind_name: str = "act_surf_ind",
+    max_population_ind_name: str = "max_population_ind",
+    hop_ind_name: str = "hop_ind",
+    hop_dest_name: str = "hop_dest",
+):
+    """
+    Updates the indices of the hopping trajectories and their destination states, for
+    hops to the adiabatic state with the largest population.
+
+    A trajectory attempts to hop if its active surface is not the adiabatic state with
+    the largest population (see ``update_max_population_ind``).
+
+    Optional Keyword Arguments
+    --------------------------
+    act_surf_ind_name:
+        Name of the active-surface index in the State object.
+    max_population_ind_name:
+        Name of the index of the adiabatic state with the largest population in the
+        State object.
+    hop_ind_name:
+        Name under which to store the indices of the trajectories that attempt to hop
+        in the State object.
+    hop_dest_name:
+        Name under which to store the destination states of the trajectories that
+        attempt to hop in the State object.
+
+    Reads
+    -----
+    state[act_surf_ind_name]: ndarray of shape (B,), dtype=int
+        Active-surface index.
+    state[max_population_ind_name]: ndarray of shape (B,), dtype=int
+        Index of the adiabatic state with the largest population.
+
+    Writes
+    ------
+    state[hop_ind_name]: ndarray of shape (h,), dtype=int
+        Indices of the trajectories that attempt to hop.
+    state[hop_dest_name]: ndarray of shape (h,), dtype=int
+        Destination states of the trajectories that attempt to hop.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * h = number of trajectories that attempt to hop
+    """
+    max_population_ind = state[max_population_ind_name]
+    hop_ind = np.nonzero(max_population_ind != state[act_surf_ind_name])[0]
+    state[hop_ind_name] = hop_ind
+    state[hop_dest_name] = max_population_ind[hop_ind]
+    return state, parameters
+
+
+def update_resc_dir_z_isotropic(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    hop_ind_name: str = "hop_ind",
+    physical_z_conj_matrix_name: str = "physical_z_conj_matrix",
+    resc_dir_z_name: str = "resc_dir_z",
+):
+    """
+    Updates the isotropic rescaling direction of each trajectory that attempts to hop.
+
+    The direction is the physical momentum component of :math:`z` divided by :math:`i`.
+    The hop Ingredients return a shift of the classical coordinates along :math:`-i`
+    times the direction, which then scales all physical momenta by a common factor and
+    leaves all physical positions unchanged.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    hop_ind_name:
+        Name of the indices of the trajectories that attempt to hop in the State object.
+    physical_z_conj_matrix_name:
+        Name of the physical z-conjugation matrix in the State object.
+    resc_dir_z_name:
+        Name under which to store the rescaling directions in the State object.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[hop_ind_name]: ndarray of shape (h,), dtype=int
+        Indices of the trajectories that attempt to hop.
+    state[physical_z_conj_matrix_name]: ndarray of shape (C, C), dtype=complex128
+        Physical z-conjugation matrix.
+
+    Writes
+    ------
+    state[resc_dir_z_name]: ndarray of shape (h, C), dtype=complex128
+        Rescaling direction of each trajectory that attempts to hop.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * h = number of trajectories that attempt to hop
+    """
+    state[resc_dir_z_name] = -1j * functions.calc_z_physical_momentum_component(
+        state[z_name][state[hop_ind_name]], state[physical_z_conj_matrix_name]
+    )
+    return state, parameters
+
+
+def update_hop_vals(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    z_name: str = "z",
+    act_surf_ind_name: str = "act_surf_ind",
+    eigvals_name: str = "eigvals",
+    hop_ind_name: str = "hop_ind",
+    hop_dest_name: str = "hop_dest",
+    resc_dir_z_name: str = "resc_dir_z",
+    z_shift_name: str = "z_shift",
+    hop_successful_name: str = "hop_successful",
+):
+    """
+    Updates the shift of the classical coordinates that conserves the energy, for each
+    trajectory that attempts to hop, along a given rescaling direction.
+
+    If no such shift exists, or if the rescaling direction is zero, the hop is
+    frustrated and the shift is zero.
+
+    Optional Keyword Arguments
+    --------------------------
+    z_name:
+        Name of the classical coordinates in the State object.
+    act_surf_ind_name:
+        Name of the active-surface index in the State object.
+    eigvals_name:
+        Name of the eigenvalues in the State object.
+    hop_ind_name:
+        Name of the indices of the trajectories that attempt to hop in the State object.
+    hop_dest_name:
+        Name of the destination states of the trajectories that attempt to hop in the
+        State object.
+    resc_dir_z_name:
+        Name of the rescaling directions in the State object.
+    z_shift_name:
+        Name under which to store the shifts of the classical coordinates in the State
+        object.
+    hop_successful_name:
+        Name under which to store whether each hop is successful in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.settings.batch_size: int
+        Number of trajectories in the batch.
+
+    Ingredients
+    -----------
+    h_c: required
+        Classical Hamiltonian, for ``functions.numerical_fssh_hop``.
+    hop: optional, default: ``functions.numerical_fssh_hop``
+        Model hop Ingredient for the energy-conservation solve.
+
+    Reads
+    -----
+    state[z_name]: ndarray of shape (B, C), dtype=complex128
+        Complex-valued classical coordinates.
+    state[act_surf_ind_name]: ndarray of shape (B,), dtype=int
+        Active-surface index.
+    state[eigvals_name]: ndarray of shape (B, N), dtype=float64
+        Eigenvalues of the total quantum Hamiltonian.
+    state[hop_ind_name]: ndarray of shape (h,), dtype=int
+        Indices of the trajectories that attempt to hop.
+    state[hop_dest_name]: ndarray of shape (h,), dtype=int
+        Destination states of the trajectories that attempt to hop.
+    state[resc_dir_z_name]: ndarray of shape (h, C), dtype=complex128
+        Rescaling direction of each trajectory that attempts to hop.
+
+    Writes
+    ------
+    state[z_shift_name]: ndarray of shape (h, C), dtype=complex128
+        Shift of the classical coordinates, zero for frustrated hops.
+    state[hop_successful_name]: ndarray of shape (h,), dtype=bool
+        Whether each hop is successful.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * C = sim.model.constants.num_classical_coordinates
+    * N = sim.model.constants.num_quantum_states
+    * h = number of trajectories that attempt to hop
+    """
+    z = state[z_name]
+    act_surf_ind = state[act_surf_ind_name]
+    eigvals = state[eigvals_name]
+    hop_ind = state[hop_ind_name]
+    hop_dest = state[hop_dest_name]
+    resc_dir_z = state[resc_dir_z_name]
+    z_shift = np.zeros_like(resc_dir_z)
+    hop_successful = np.zeros(len(hop_ind), dtype=bool)
+    for hop_traj_ind, traj_ind in enumerate(hop_ind):
+        if not np.any(resc_dir_z[hop_traj_ind]):
+            continue
+        hop_state = {
+            "z_traj": z[traj_ind],
+            "resc_dir_z_traj": resc_dir_z[hop_traj_ind],
+            "eigval_diff_traj": eigvals[traj_ind, hop_dest[hop_traj_ind]]
+            - eigvals[traj_ind, act_surf_ind[traj_ind]],
+        }
+        hop_state, _ = update_z_shift_fssh(
+            sim,
+            hop_state,
+            functions.slice_parameters(
+                parameters, np.array([traj_ind]), sim.settings.batch_size
+            ),
+        )
+        if hop_state["hop_successful_traj"]:
+            z_shift[hop_traj_ind] = hop_state["z_shift_traj"]
+            hop_successful[hop_traj_ind] = True
+    state[z_shift_name] = z_shift
+    state[hop_successful_name] = hop_successful
+    return state, parameters
+
+
+def update_quantity_traj_weight(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    quantity_name: str = "classical_energy",
+    traj_weight_name: str = "traj_weight",
+):
+    """
+    Updates a scalar quantity by multiplying it by the trajectory weight.
+
+    Optional Keyword Arguments
+    --------------------------
+    quantity_name:
+        Name of the quantity in the State object.
+    traj_weight_name:
+        Name of the trajectory weight in the State object.
+
+    Reads
+    -----
+    state[quantity_name]: ndarray of shape (B,), dtype=float64
+        Quantity in each trajectory.
+    state[traj_weight_name]: ndarray of shape (B,), dtype=float64
+        Trajectory weight.
+
+    Writes
+    ------
+    state[quantity_name]: ndarray of shape (B,), dtype=float64
+        Quantity multiplied by the trajectory weight.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    """
+    state[quantity_name] = state[traj_weight_name] * state[quantity_name]
     return state, parameters

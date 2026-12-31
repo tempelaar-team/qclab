@@ -608,6 +608,43 @@ def calc_sparse_inner_product(inds, mels, shape, vec_l_conj, vec_r, out=None):
     return out
 
 
+@njit
+def calc_sparse_trace(inds, mels, shape, dm):
+    """
+    Calculate the trace of the product of a sparse gradient matrix of shape (B, C, N, N)
+    with a density matrix.
+
+    Parameters
+    ----------
+    inds : tuple of 4 ndarrays of shape (nnz,), dtype=int
+        Indices of the nonzero elements in the sparse matrix.
+    mels : ndarray of shape (nnz,), dtype=complex128
+        Nonzero elements of the sparse matrix.
+    shape : tuple
+        Shape (B, C, N, N) of the sparse matrix.
+    dm : ndarray of shape (B, N, N), dtype=complex128
+        Density matrix, in the basis of the sparse matrix.
+
+    Returns
+    -------
+    trace : ndarray of shape (B, C), dtype=complex128
+        Trace for each trajectory and classical coordinate.
+
+    Notes
+    -----
+    * B = number of trajectories
+    * C = number of classical coordinates
+    * N = number of quantum states
+    * nnz = number of nonzero elements
+    """
+    trace = np.zeros((shape[0], shape[1]), dtype=np.complex128)
+    for i in range(mels.shape[0]):
+        trace[inds[0][i], inds[1][i]] += (
+            mels[i] * dm[inds[0][i], inds[3][i], inds[2][i]]
+        )
+    return trace
+
+
 def analytic_der_couple_phase(sim, dh_qc_dzc, eigvals, eigvecs):
     """
     Calculates the phase change needed to fix the gauge using analytical derivative
@@ -1389,6 +1426,81 @@ def sample_wf_db_focused(wf_db, seeds, sq_magnitude_focused, sq_magnitude_other)
                 / np.vdot(reflection_vec, reflection_vec)
             )
     return sampled_wf_db
+
+
+def sample_wf_db_uniform(num_states, seeds):
+    """
+    Sample normalized wavefunctions uniformly, i.e., from the uniform distribution on
+    the unit sphere in the space of complex-valued coefficients.
+
+    Parameters
+    ----------
+    num_states : int
+        Number of quantum states.
+    seeds : ndarray of shape (B,), dtype=int
+        Per-trajectory random seeds.
+
+    Returns
+    -------
+    sampled_wf_db : ndarray of shape (B, N), dtype=complex128
+        Sampled diabatic wavefunction.
+
+    Notes
+    -----
+    * B = number of trajectories
+    * N = number of quantum states
+    """
+    sampled_wf_db = np.empty((len(seeds), num_states), dtype=complex)
+    for traj_ind, seed in enumerate(seeds):
+        rng = np.random.default_rng(int(seed))
+        sampled_wf_db[traj_ind] = rng.normal(size=num_states) + 1j * rng.normal(
+            size=num_states
+        )
+    return sampled_wf_db / np.linalg.norm(sampled_wf_db, axis=-1, keepdims=True)
+
+
+def calc_wf_aligned_basis(wf_db):
+    """
+    Calculate an orthonormal basis that contains the given wavefunction.
+
+    The wavefunction :math:`\\psi` is normalized first. The basis vectors are the
+    columns of the Householder reflection that maps the diabatic basis vector with the
+    largest population in :math:`\\psi` onto :math:`\\psi` (up to a global phase) and
+    leaves every vector orthogonal to both unchanged, so the other basis vectors stay as
+    close as possible to the diabatic basis. If :math:`\\psi` is a diabatic basis state,
+    the basis is the diabatic basis. This is the basis in which
+    ``functions.sample_wf_db_focused`` focuses its samples.
+
+    Parameters
+    ----------
+    wf_db : ndarray of shape (N,), dtype=complex128
+        Diabatic wavefunction :math:`\\psi`, not necessarily normalized.
+
+    Returns
+    -------
+    basis : ndarray of shape (N, N), dtype=complex128
+        Basis vectors, stored as columns.
+    basis_ind : int
+        Index of the basis vector that equals :math:`\\psi` up to a global phase.
+
+    Notes
+    -----
+    * N = number of quantum states
+    """
+    num_states = len(wf_db)
+    basis_ind = int(np.argmax(np.abs(wf_db) ** 2))
+    basis = np.eye(num_states, dtype=complex)
+    if np.count_nonzero(wf_db) == 1:
+        return basis, basis_ind
+    # The phase of psi is chosen so that its largest component is real and positive.
+    wf_phased = wf_db / np.linalg.norm(wf_db) * np.exp(-1j * np.angle(wf_db[basis_ind]))
+    reflection_vec = basis[basis_ind] - wf_phased
+    basis -= (
+        2.0
+        * np.outer(reflection_vec, np.conj(reflection_vec))
+        / np.vdot(reflection_vec, reflection_vec)
+    )
+    return basis, basis_ind
 
 
 def calc_dh_qc_dzc_matrices_physical_z_conj(dh_qc_dzc, num_trajs_used):

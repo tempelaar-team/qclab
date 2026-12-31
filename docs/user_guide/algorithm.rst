@@ -350,6 +350,51 @@ This implementation was developed and validated with reference to `SQD <https://
       :linenos:
       :pyobject: SpinMappingLinearizedSemiclassical
 
+.. _naf_source:
+
+Nonadiabatic Field Example
+--------------------------
+
+The nonadiabatic field (NaF) algorithm of Liu and co-workers (J. Phys. Chem. Lett. **15**, 644, 2024; J. Chem. Theory Comput. **21**, 3775, 2025), with covariant–covariant correlation functions (NaF-cc), is defined in the module ``qclab.algorithms.nonadiabatic_field`` (class ``NonadiabaticField``) and uses Tasks from the ``qclab.tasks`` module to populate its Recipes.
+The diabatic wavefunction of each trajectory is sampled uniformly, independently of the supplied initial wavefunction.
+The supplied and sampled wavefunctions together set the weight of the trajectory and the initial value of the density matrix that determines the forces.
+This density matrix also determines the hops, and differs from the collected density matrix ``dm_db``.
+The classical coordinates are propagated with the force on the active surface and an effective nonadiabatic force, which arises from the coherences between adiabatic states and from which the component along the physical momentum is removed.
+A trajectory hops to the adiabatic state with the largest population in the density matrix that determines the forces as soon as that is not the active surface, with an energy-conserving rescaling of the physical momentum along itself.
+If the kinetic energy does not suffice, the hop is frustrated and the trajectory continues on its active surface, without a reversal of the physical momentum.
+
+The weight of a trajectory can be negative and averages to 1 over the sampled wavefunctions.
+The collected energies and density matrix include it, so the trace of the density matrix equals 1 only on average, and populations can be negative, in particular for a small number of trajectories.
+The initial wavefunction is normalized first and may be a superposition, in which case the density matrix that determines the forces is initialized in the basis described in ``functions.calc_wf_aligned_basis``.
+For more than two states and an initial superposition, the same system defined in a different diabatic basis therefore generally yields different dynamics.
+The classical Hamiltonian is assumed to be the sum of a kinetic energy that depends on the physical momenta only and a potential energy that depends on the physical positions only, and the quantum–classical interaction Hamiltonian to depend on the physical positions only.
+See :ref:`physical_z_conj` for how the physical momenta are determined from the Model.
+
+.. list-table:: NaF collected observables
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Description
+   * - ``quantum_energy``
+     - The quantum energy of the system, the energy of the active adiabatic surface multiplied by the trajectory weight.
+   * - ``classical_energy``
+     - The classical energy of the system multiplied by the trajectory weight.
+   * - ``dm_db``
+     - The diabatic density matrix from the covariant–covariant correlation functions, including the trajectory weight.
+   * - ``t``
+     - The time points of the simulation.
+
+This implementation was developed and validated with reference to `hNaF <https://github.com/jianliugroup/hNaF>`_, Copyright 2025 Jian Liu Research Group, Peking University, used under the Apache License, Version 2.0; the license text and notice are distributed with QC Lab as ``src/qclab/algorithms/licenses/hNaF_LICENSE`` and ``src/qclab/algorithms/licenses/hNaF_NOTICE``.
+
+.. dropdown:: View full source
+   :icon: code
+
+   .. literalinclude:: ../../src/qclab/algorithms/nonadiabatic_field.py
+      :language: python
+      :linenos:
+      :pyobject: NonadiabaticField
+
 .. _ab_initio_mf_source:
 
 Ab Initio Mean-Field Example
