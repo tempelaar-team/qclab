@@ -129,6 +129,27 @@ def test_naf_initial_sampling():
     assert np.all(np.abs(dm_db - dm_db_exact) < 4.0 * dm_db_error)
 
 
+def test_naf_wf_aligned_basis():
+    """
+    Verify that the basis that contains the initial wavefunction is orthonormal and
+    contains that wavefunction to machine precision, also if the wavefunction is almost
+    a diabatic basis state.
+    """
+    for other in (1.0, 1e-2, 1e-4, 1e-8, 1e-12, 1e-170, 1e-300):
+        wf_db = 2.0 * np.array([0.5j * other, np.exp(0.7j), -other])
+        basis, basis_ind = functions.calc_wf_aligned_basis(wf_db)
+        wf_db_normalized = wf_db / np.linalg.norm(wf_db)
+        np.testing.assert_allclose(
+            basis.conj().T @ basis, np.eye(3), rtol=0.0, atol=1e-14
+        )
+        np.testing.assert_allclose(
+            basis[:, basis_ind] * np.exp(1j * np.angle(wf_db[basis_ind])),
+            wf_db_normalized,
+            rtol=0.0,
+            atol=1e-14,
+        )
+
+
 def test_naf_rotated_model():
     """
     Verify that a superposition start in a Model with a real-valued Hamiltonian gives

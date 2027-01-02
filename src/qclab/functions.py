@@ -1428,37 +1428,6 @@ def sample_wf_db_focused(wf_db, seeds, sq_magnitude_focused, sq_magnitude_other)
     return sampled_wf_db
 
 
-def sample_wf_db_uniform(num_states, seeds):
-    """
-    Sample normalized wavefunctions uniformly, i.e., from the uniform distribution on
-    the unit sphere in the space of complex-valued coefficients.
-
-    Parameters
-    ----------
-    num_states : int
-        Number of quantum states.
-    seeds : ndarray of shape (B,), dtype=int
-        Per-trajectory random seeds.
-
-    Returns
-    -------
-    sampled_wf_db : ndarray of shape (B, N), dtype=complex128
-        Sampled diabatic wavefunction.
-
-    Notes
-    -----
-    * B = number of trajectories
-    * N = number of quantum states
-    """
-    sampled_wf_db = np.empty((len(seeds), num_states), dtype=complex)
-    for traj_ind, seed in enumerate(seeds):
-        rng = np.random.default_rng(int(seed))
-        sampled_wf_db[traj_ind] = rng.normal(size=num_states) + 1j * rng.normal(
-            size=num_states
-        )
-    return sampled_wf_db / np.linalg.norm(sampled_wf_db, axis=-1, keepdims=True)
-
-
 def calc_wf_aligned_basis(wf_db):
     """
     Calculate an orthonormal basis that contains the given wavefunction.
@@ -1488,13 +1457,26 @@ def calc_wf_aligned_basis(wf_db):
     * N = number of quantum states
     """
     num_states = len(wf_db)
+    wf_db = wf_db / np.linalg.norm(wf_db, axis=-1)
     basis_ind = int(np.argmax(np.abs(wf_db) ** 2))
     basis = np.eye(num_states, dtype=complex)
     if np.count_nonzero(wf_db) == 1:
         return basis, basis_ind
     # The phase of psi is chosen so that its largest component is real and positive.
-    wf_phased = wf_db / np.linalg.norm(wf_db) * np.exp(-1j * np.angle(wf_db[basis_ind]))
-    reflection_vec = basis[basis_ind] - wf_phased
+    wf_phased = wf_db * np.exp(-1j * np.angle(wf_db[basis_ind]))
+    # The reflection vector is e - psi, with e the diabatic basis vector. It is divided
+    # by the largest magnitude among the other components of psi, and its component
+    # along e is calculated without subtracting nearly equal numbers, so that it remains
+    # accurate if psi is almost a diabatic basis state.
+    reflection_vec = -wf_phased
+    reflection_vec[basis_ind] = 0.0
+    scale = np.max(np.abs(reflection_vec))
+    reflection_vec /= scale
+    reflection_vec[basis_ind] = (
+        scale
+        * np.sum(np.abs(reflection_vec) ** 2)
+        / (1.0 + np.abs(wf_phased[basis_ind]))
+    )
     basis -= (
         2.0
         * np.outer(reflection_vec, np.conj(reflection_vec))

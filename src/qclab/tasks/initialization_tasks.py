@@ -1053,8 +1053,9 @@ def initialize_wf_db_uniform(
     seed_name: str = "seed",
 ):
     """
-    Samples the diabatic wavefunction of each trajectory uniformly (see
-    ``functions.sample_wf_db_uniform``).
+    Samples the normalized diabatic wavefunction of each trajectory uniformly, i.e.,
+    from the uniform distribution on the unit sphere in the space of complex-valued
+    coefficients.
 
     Optional Keyword Arguments
     --------------------------
@@ -1065,6 +1066,8 @@ def initialize_wf_db_uniform(
 
     Constants and Settings
     ----------------------
+    sim.settings.batch_size: int
+        Number of trajectories in the batch.
     sim.model.constants.num_quantum_states: int
         Number of quantum states N.
 
@@ -1083,9 +1086,14 @@ def initialize_wf_db_uniform(
     * B = sim.settings.batch_size
     * N = sim.model.constants.num_quantum_states
     """
-    state[wf_db_name] = functions.sample_wf_db_uniform(
-        sim.model.constants.num_quantum_states, state[seed_name]
-    )
+    batch_size = sim.settings.batch_size
+    num_states = sim.model.constants.num_quantum_states
+    seed = state[seed_name]
+    wf_db = np.empty((batch_size, num_states), dtype=complex)
+    for traj_ind in range(batch_size):
+        rng = np.random.default_rng(int(seed[traj_ind]))
+        wf_db[traj_ind] = rng.normal(size=num_states) + 1j * rng.normal(size=num_states)
+    state[wf_db_name] = wf_db / np.linalg.norm(wf_db, axis=-1, keepdims=True)
     return state, parameters
 
 
