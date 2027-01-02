@@ -1,0 +1,17 @@
+====================================================================
+
+hNaF: Nonadiabatic Field for Heterogeneous Hardware
+
+Copyright 2025 Jian Liu Research Group, Peking University
+
+The repository jianliugroup/hNaF contains the software "hNaF: Nonadiabatic Field for Heterogeneous Hardware" developed by Jian Liu Research Group, Peking University.
+
+NOTICE:
+The following paper should be cited when this software (hNaF) is used in an academic publishment, and should be included as a "NOTICE" when any part of hNaF is included in a program.
+[1] Baihua Wu, Bingqi Li, Xin He, Xiangsong Cheng, Jiajun Ren, Jian Liu, "Nonadiabatic Field: A Conceptually Novel Approach for Nonadiabatic Quantum Molecular Dynamics", Journal of Chemical Theory and Computation, 21, 8, 3775-3813 (2025).
+
+When using the nonadiabaatic dynamics, the related papers should be mentioned "properly" (in the same way of ref. [1]) in addition to ref. [1]. The related papers are recorded in the source code. For instance, when using nonadiabatic field (NaF), the following two papers should be cited.
+[2] Baihua Wu, Xin He, Jian Liu, "Nonadiabatic Field on Quantum Phase Space: A Century after Ehrenfest", The Journal of Physical Chemistry Letters, 15, 2, 644-658 (2024).
+[3] Xin He, Xiangsong Cheng, Baihua Wu, Jian Liu, "Nonadiabatic Field with Triangle Window Functions on Quantum Phase Space", The Journal of Physical Chemistry Letters, 15, 20, 5452-5466 (2024).
+
+====================================================================

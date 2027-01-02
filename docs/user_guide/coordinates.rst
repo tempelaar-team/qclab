@@ -75,6 +75,8 @@ The C-FSSH Algorithm also includes them, for the differences between physical po
 By default, the frustrated-hop reversal of the physical momentum assumes that the classical Hamiltonian is the sum of a kinetic energy that is quadratic in the physical momenta and a potential energy that depends on the physical positions only.
 A Model for which this does not hold can supply the ``physical_momentum_reversal`` Ingredient, for example ``physical_momentum_reversal_numerical`` (see :ref:`Ingredients <ingredient>`).
 
+The NaF Algorithm also includes these four entries in its initialization Recipe, for use in its effective nonadiabatic force and its rescaling of the physical momentum (see :ref:`naf_source` for what it assumes about the Hamiltonians).
+
 A Model can also supply :math:`S` through the ``physical_z_conj_matrix`` Ingredient (see :ref:`Ingredients <ingredient>`).
 This is needed when the quantum–classical interaction Hamiltonian depends on the physical momenta, in which case :math:`S` cannot be determined from the Hamiltonians.
 If :math:`S` cannot be determined and no Ingredient supplies it, a warning is logged and the identity is used, which is valid only in a physical basis.

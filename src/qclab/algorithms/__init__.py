@@ -19,3 +19,4 @@ from qclab.algorithms.spin_mapping_linearized_semiclassical import (
     SpinMappingLinearizedSemiclassical,
     SpinMappingLinearizedSemiclassicalAbInitio,
 )
+from qclab.algorithms.nonadiabatic_field import NonadiabaticField

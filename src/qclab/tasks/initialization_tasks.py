@@ -1045,6 +1045,261 @@ def initialize_wf_db_focused(
     return state, parameters
 
 
+def initialize_wf_db_uniform(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    seed_name: str = "seed",
+):
+    """
+    Samples the normalized diabatic wavefunction of each trajectory uniformly, i.e.,
+    from the uniform distribution on the unit sphere in the space of complex-valued
+    coefficients.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name under which to store the diabatic wavefunction in the State object.
+    seed_name:
+        Name of the per-trajectory random seeds in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.settings.batch_size: int
+        Number of trajectories in the batch.
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[seed_name]: ndarray of shape (B,), dtype=int
+        Per-trajectory random seeds.
+
+    Writes
+    ------
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Sampled diabatic wavefunction.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    batch_size = sim.settings.batch_size
+    num_states = sim.model.constants.num_quantum_states
+    seed = state[seed_name]
+    wf_db = np.empty((batch_size, num_states), dtype=complex)
+    for traj_ind in range(batch_size):
+        rng = np.random.default_rng(int(seed[traj_ind]))
+        wf_db[traj_ind] = rng.normal(size=num_states) + 1j * rng.normal(size=num_states)
+    state[wf_db_name] = wf_db / np.linalg.norm(wf_db, axis=-1, keepdims=True)
+    return state, parameters
+
+
+def initialize_dm_db_force_naf(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    wf_db_0_name: str = "wf_db_0",
+    dm_db_force_name: str = "dm_db_force",
+):
+    """
+    Initializes the density matrix that determines the forces in NaF with
+    covariant–covariant correlation functions (NaF-cc),
+
+    .. math::
+        \\rho_{\\zeta\\zeta'} = \\frac{N+2}{2} c_{\\zeta} c_{\\zeta'}^{*}
+            - \\Gamma_{\\zeta\\zeta'},
+
+    with :math:`c` the sampled wavefunction and :math:`\\Gamma` the commutator matrix.
+    Initially, :math:`\\Gamma` is diagonal in a basis that contains the initial
+    wavefunction (see ``functions.calc_wf_aligned_basis``), and such that the
+    diagonal elements of :math:`\\rho` in that basis are 1 for the initial wavefunction
+    and 0 otherwise. Since both terms evolve with the same propagator, only
+    :math:`\\rho` is stored, in the diabatic basis of the Model.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name of the sampled diabatic wavefunction in the State object.
+    wf_db_0_name:
+        Name of the initial diabatic wavefunction in the State object.
+    dm_db_force_name:
+        Name under which to store the density matrix that determines the forces in
+        the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.settings.batch_size: int
+        Number of trajectories in the batch.
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Sampled diabatic wavefunction.
+    state[wf_db_0_name]: ndarray of shape (B, N), dtype=complex128
+        Initial diabatic wavefunction.
+
+    Writes
+    ------
+    state[dm_db_force_name]: ndarray of shape (B, N, N), dtype=complex128
+        Density matrix that determines the forces, in the diabatic basis.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    batch_size = sim.settings.batch_size
+    num_states = sim.model.constants.num_quantum_states
+    idx = np.arange(num_states)
+    dm_db_force = np.empty((batch_size, num_states, num_states), dtype=complex)
+    for traj_ind in range(batch_size):
+        basis, initial_state_ind = functions.calc_wf_aligned_basis(
+            state[wf_db_0_name][traj_ind]
+        )
+        wf_aligned = functions.transform_vec(state[wf_db_name][traj_ind], basis)
+        dm_aligned = 0.5 * (num_states + 2) * np.outer(wf_aligned, np.conj(wf_aligned))
+        dm_aligned[idx, idx] = 0.0
+        dm_aligned[initial_state_ind, initial_state_ind] = 1.0
+        dm_db_force[traj_ind] = functions.transform_mat(
+            dm_aligned, basis, adb_to_db=True
+        )
+    state[dm_db_force_name] = dm_db_force
+    return state, parameters
+
+
+def initialize_dm_db_coefficients_naf(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    wf_db_name: str = "wf_db",
+    wf_db_0_name: str = "wf_db_0",
+    traj_weight_name: str = "traj_weight",
+    dm_db_scale_name: str = "dm_db_scale",
+    dm_db_shift_name: str = "dm_db_shift",
+):
+    """
+    Initializes the trajectory weight, and the scale and shift of the NaF-cc
+    density-matrix estimator,
+
+    .. math::
+        \\rho_{\\zeta\\zeta'} = w \\left[ \\frac{2(N+1)}{N+2} c_{\\zeta} c_{\\zeta'}^{*}
+            - \\frac{\\delta_{\\zeta\\zeta'}}{N+2} \\right], \\qquad
+        w = \\frac{N}{2} \\left[ (N+2) |\\langle \\psi | c(0) \\rangle|^2 - 1 \\right],
+
+    with :math:`c` the diabatic wavefunction, :math:`c(0)` its sampled initial value,
+    and :math:`\\psi` the normalized initial wavefunction. The density matrix itself is
+    formed by ``update_dm_db_wf_affine``. The weight of a trajectory can be negative,
+    and its average over the sampled wavefunctions is 1.
+
+    Optional Keyword Arguments
+    --------------------------
+    wf_db_name:
+        Name of the sampled diabatic wavefunction in the State object.
+    wf_db_0_name:
+        Name of the initial diabatic wavefunction in the State object.
+    traj_weight_name:
+        Name under which to store the trajectory weight in the State object.
+    dm_db_scale_name:
+        Name under which to store the scale of the outer product in the State object.
+    dm_db_shift_name:
+        Name under which to store the shift along the identity in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[wf_db_name]: ndarray of shape (B, N), dtype=complex128
+        Sampled diabatic wavefunction.
+    state[wf_db_0_name]: ndarray of shape (B, N), dtype=complex128
+        Initial diabatic wavefunction.
+
+    Writes
+    ------
+    state[traj_weight_name]: ndarray of shape (B,), dtype=float64
+        Trajectory weight.
+    state[dm_db_scale_name]: ndarray of shape (B, 1, 1), dtype=float64
+        Scale of the outer product, including the trajectory weight.
+    state[dm_db_shift_name]: ndarray of shape (B, 1, 1), dtype=float64
+        Shift along the identity, including the trajectory weight.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    * The scale and shift have shape (B, 1, 1) so that they broadcast over the density
+      matrix in ``update_dm_db_wf_affine``.
+    """
+    num_states = sim.model.constants.num_quantum_states
+    wf_db_0 = state[wf_db_0_name]
+    overlap = np.sum(np.conj(wf_db_0) * state[wf_db_name], axis=-1)
+    population = np.abs(overlap) ** 2 / np.sum(np.abs(wf_db_0) ** 2, axis=-1)
+    traj_weight = 0.5 * num_states * ((num_states + 2) * population - 1.0)
+    state[traj_weight_name] = traj_weight
+    state[dm_db_scale_name] = (
+        traj_weight[:, None, None] * 2.0 * (num_states + 1) / (num_states + 2)
+    )
+    state[dm_db_shift_name] = -traj_weight[:, None, None] / (num_states + 2)
+    return state, parameters
+
+
+def initialize_act_surf_from_ind(
+    sim: Simulation,
+    state: dict,
+    parameters: dict,
+    act_surf_ind_name: str = "act_surf_ind",
+    act_surf_name: str = "act_surf",
+):
+    """
+    Initializes the active surface from the active-surface index.
+
+    Unlike in ``initialize_active_surface``, the index is not sampled, but read from the
+    State object.
+
+    Optional Keyword Arguments
+    --------------------------
+    act_surf_ind_name:
+        Name of the active-surface index in the State object.
+    act_surf_name:
+        Name under which to store the active surface in the State object.
+
+    Constants and Settings
+    ----------------------
+    sim.settings.batch_size: int
+        Number of trajectories in the batch.
+    sim.model.constants.num_quantum_states: int
+        Number of quantum states N.
+
+    Reads
+    -----
+    state[act_surf_ind_name]: ndarray of shape (B,), dtype=int
+        Active-surface index.
+
+    Writes
+    ------
+    state[act_surf_name]: ndarray of shape (B, N), dtype=int
+        Active surface in the adiabatic basis: 1 if active, 0 if not.
+
+    Notes
+    -----
+    * B = sim.settings.batch_size
+    * N = sim.model.constants.num_quantum_states
+    """
+    batch_size = sim.settings.batch_size
+    act_surf = np.zeros((batch_size, sim.model.constants.num_quantum_states), dtype=int)
+    act_surf[np.arange(batch_size), state[act_surf_ind_name]] = 1
+    state[act_surf_name] = act_surf
+    return state, parameters
+
+
 def initialize_z_probe(
     sim: Simulation,
     state: dict,
